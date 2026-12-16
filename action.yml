@@ -1,0 +1,32 @@
+name: pipeline-gates
+description: Runs one pipeline gate (lint, test, rtm, mermaid, all) against the calling repo.
+
+inputs:
+  gate:
+    description: lint | test | rtm | mermaid | all
+    required: true
+  require-commits:
+    description: rtm only. "true" makes every requirement need a Refs commit.
+    required: false
+    default: "false"
+  out:
+    description: rtm only. Where to write the matrix.
+    required: false
+    default: rtm.md
+
+runs:
+  using: composite
+  steps:
+    # Needs Python 3.11+ already set up by the caller (actions/setup-python).
+    # Runs from the action's own folder, so no install step and no extra network calls.
+    - shell: bash
+      env:
+        PYTHONPATH: ${{ github.action_path }}/src
+        GATE: ${{ inputs.gate }}
+        OUT: ${{ inputs.out }}
+        REQUIRE_COMMITS: ${{ inputs.require-commits }}
+      run: |
+        set -euo pipefail
+        args=("$GATE" --out "$OUT")
+        if [ "$REQUIRE_COMMITS" = "true" ]; then args+=(--require-commits); fi
+        python -m pipeline_gates "${args[@]}"
