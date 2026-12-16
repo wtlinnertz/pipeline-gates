@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -18,6 +19,26 @@ def design_docs(dirs: list[str]) -> list[Path]:
             found += [p for p in sorted(base.rglob("*.md"))
                       if "```mermaid" in p.read_text(encoding="utf-8")]
     return found
+
+
+_ERROR_START = re.compile(r"(Parse error|Lexical error|Syntax error|UnknownDiagramError|Error:)")
+# A stack frame: "    at fn (file:1:2)" or "Parser.parse (https://...:1793:16)"
+_FRAME = re.compile(r"^\s*(at\s|[\w$.<>]+\s\(\S+:\d+:\d+\)\s*$)")
+
+
+def summarize_error(output: str, max_lines: int = 8) -> str:
+    """The useful part of mmdc's output: the Mermaid error and its pointer lines,
+    not the Node stack trace that follows it."""
+    lines = output.splitlines()
+    for i, line in enumerate(lines):
+        if _ERROR_START.search(line):
+            picked = []
+            for ln in lines[i:]:
+                if _FRAME.match(ln) or len(picked) >= max_lines:
+                    break
+                picked.append(ln.rstrip())
+            return "\n".join(picked).strip()
+    return output.strip()[:800]
 
 
 def puppeteer_config() -> str | None:
@@ -45,5 +66,5 @@ def check(dirs: list[str]) -> list[str]:
                 cmd += ["-p", cfg]
             r = subprocess.run(cmd, capture_output=True, text=True)
             if r.returncode != 0:
-                errors.append(f"{doc}: Mermaid failed to render.\n{(r.stderr or r.stdout).strip()[-800:]}")
+                errors.append(f"{doc}: Mermaid failed to render.\n{summarize_error((r.stderr or '') + (r.stdout or ''))}")
     return errors

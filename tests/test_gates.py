@@ -194,6 +194,20 @@ class Mermaid(Base):
         found = [p.name for p in mermaid.design_docs([str(self.tmp / "docs/designs")])]
         self.assertEqual(sorted(found), ["a.md", "b.md"])
 
+    def test_error_summary_keeps_the_parse_error_and_drops_the_stack(self):
+        out = ("\nError: Parse error on line 2:\ngraph TD  A[Broken (label] --> B\n"
+               "-------------------^\nExpecting 'SQE', 'DOUBLECIRCLEEND', got 'PS'\n"
+               "Parser3.parseError (file:///x/mermaid.esm.mjs:1:1)\n"
+               "    at async renderMermaid (file:///x/index.js:690:22)\n    at async run (file:///x/index.js:1:1)\n")
+        summary = mermaid.summarize_error(out)
+        self.assertIn("Parse error on line 2", summary)
+        self.assertIn("Expecting 'SQE'", summary)
+        self.assertNotIn("renderMermaid", summary)
+        self.assertNotIn("parseError (", summary)
+
+    def test_error_summary_falls_back_to_the_start_of_unknown_output(self):
+        self.assertEqual(mermaid.summarize_error("something odd\nmore"), "something odd\nmore")
+
     def test_no_design_docs_passes(self):
         self.assertEqual(mermaid.check([str(self.tmp / "docs/designs")]), [])
 
