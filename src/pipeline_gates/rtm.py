@@ -68,15 +68,23 @@ def read_junit(patterns: list[str]) -> dict[str, Coverage]:
 
 
 def parse_git_log(log: str) -> dict[str, list[str]]:
-    """REQ ID -> short SHAs, from 'Refs:' lines in commit messages."""
+    """REQ ID -> short SHAs, from 'Refs:' lines in commit messages.
+
+    A Refs: line that ends with a comma continues on the next line, because squash
+    merges and editors wrap long lists.
+    """
     refs: dict[str, list[str]] = defaultdict(list)
     for record in filter(None, (r.strip() for r in log.split(_REC))):
         sha, _, body = record.partition(_FLD)
+        continuing = False
         for line in body.splitlines():
-            if line.strip().lower().startswith("refs:"):
-                for rid in ID_RE.findall(line):
-                    if sha[:8] not in refs[rid]:
-                        refs[rid].append(sha[:8])
+            text = line.strip()
+            if not (continuing or text.lower().startswith("refs:")):
+                continue
+            for rid in ID_RE.findall(text):
+                if sha[:8] not in refs[rid]:
+                    refs[rid].append(sha[:8])
+            continuing = text.endswith(",")
     return refs
 
 

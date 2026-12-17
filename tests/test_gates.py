@@ -179,6 +179,16 @@ class Traceability(Base):
         self.assertEqual(refs["REQ-SEC-001"], ["aaaaaaaa"])
         self.assertNotIn("REQ-100", refs)
 
+    def test_refs_line_ending_in_comma_continues_on_next_lines(self):
+        # A squash merge of a PR description wraps long Refs: lines.
+        log = ("cccccccc3333\x1ffeat: big (#3)\n\nRefs: REQ-SEC-001, REQ-SEC-002,\nREQ-001, REQ-002,\n"
+               "  REQ-003\nREQ-004 is mentioned in prose, not referenced\n\x1e")
+        refs = parse_git_log(log)
+        for rid in ("REQ-SEC-001", "REQ-SEC-002", "REQ-001", "REQ-002", "REQ-003"):
+            with self.subTest(rid=rid):
+                self.assertEqual(refs[rid], ["cccccccc"])
+        self.assertNotIn("REQ-004", refs)
+
     def test_require_commits_flags_untraced_requirement(self):
         st, failures, _ = self.statuses([("test_REQ_001_a", "pass"), ("test_REQ_SEC_001_b", "pass")],
                                         commits={"REQ-001": ["aaaaaaaa"]}, require_commits=True)
