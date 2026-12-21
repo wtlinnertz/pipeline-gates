@@ -4,6 +4,7 @@ Run from central/pipeline-gates:  python -m unittest discover -s tests -v
 """
 
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -13,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from pipeline_gates import cli, mermaid  # noqa: E402
+from pipeline_gates import __version__, cli, mermaid  # noqa: E402
 from pipeline_gates.config import load_config  # noqa: E402
 from pipeline_gates.lint import lint  # noqa: E402
 from pipeline_gates.reqs import load, parse_file  # noqa: E402
@@ -269,6 +270,33 @@ class Cli(Base):
         self.assertEqual(cfg.spec_roots, ["specs"])
         self.assertTrue(cfg.test_command.startswith("pytest"))
         self.assertEqual(cfg.design_dirs, ["docs/designs"])
+
+
+class Action(Base):
+    """The command line in action.yml, run from a caller's checkout."""
+
+    ROOT = Path(__file__).resolve().parents[1]
+
+    def python_line(self) -> str:
+        lines = (self.ROOT / "action.yml").read_text(encoding="utf-8").splitlines()
+        found = [line.strip() for line in lines if line.strip().startswith("python ")]
+        self.assertEqual(len(found), 1, found)
+        return found[0]
+
+    def test_run_line_uses_safe_path(self):
+        self.assertEqual(self.python_line(), 'python -P -m pipeline_gates "${args[@]}"')
+
+    def test_package_in_the_callers_repo_does_not_replace_the_gates(self):
+        write(self.tmp, "pipeline_gates/__init__.py", "")
+        write(self.tmp, "pipeline_gates/__main__.py", "print('CALLER PACKAGE RAN')\n")
+        # Same interpreter flags as action.yml; only the gate arguments are swapped for --version.
+        flags = shlex.split(self.python_line())[1:-1]
+        env = {**os.environ, "PYTHONPATH": str(self.ROOT / "src")}
+        env.pop("PYTHONSAFEPATH", None)  # would hide a missing -P
+        done = subprocess.run([sys.executable, *flags, "--version"], cwd=self.tmp, env=env,
+                              capture_output=True, text=True)
+        self.assertEqual(done.stdout.strip(), f"pipeline-gates {__version__}", done.stderr)
+        self.assertEqual(done.returncode, 0)
 
 
 if __name__ == "__main__":
