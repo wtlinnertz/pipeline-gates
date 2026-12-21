@@ -1,0 +1,20 @@
+# Per-project settings for pipeline-gates (local and CI read the same file).
+
+[specs]
+# Active spec folders. Empty = spec gates SKIPPED.
+# Runbook step 4.1: roots = ["specs"]
+# Runbook step 7.3 (OpenSpec cutover): roots = ["openspec/specs"]
+roots = []
+
+[tests]
+# Command that runs ALL tests and writes JUnit XML to the junit path below.
+# Windows paths: use forward slashes (C:/tools/x.exe) or a single-quoted TOML string;
+# backslashes inside double quotes are escape codes and break the file.
+# Set in Phase 5, e.g.:
+#   pytest --junitxml=test-results/junit.xml
+#   npx jest --ci --reporters=default --reporters=jest-junit   (JEST_JUNIT_OUTPUT_DIR=test-results)
+command = ""
+junit = ["test-results/*.xml"]
+
+[mermaid]
+design_dirs = ["docs/designs"]

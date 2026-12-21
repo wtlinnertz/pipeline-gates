@@ -1,0 +1,16 @@
+# Keeps pins current: the SHA-pinned actions (including the central pipeline-gates action)
+# and the exact-pinned npm dev dependencies (mermaid-cli).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "ci"
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "build"

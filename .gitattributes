@@ -1,0 +1,7 @@
+# LF in git and on disk for these types, whatever core.autocrlf says: bash needs it, PowerShell reads it.
+*.ps1  text eol=lf
+*.psm1 text eol=lf
+*.psd1 text eol=lf
+*.md   text eol=lf
+*.sh   text eol=lf
+*.yml  text eol=lf

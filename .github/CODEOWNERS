@@ -1,0 +1,10 @@
+# Who GitHub asks to review a change to the gates or to the rules agents follow. It blocks a merge only
+# when branch protection on main requires a review from code owners. The last matching line wins.
+/.github/                         @wtlinnertz
+/tools/gates.toml                 @wtlinnertz
+/AGENTS.md                        @wtlinnertz
+/CLAUDE.md                        @wtlinnertz
+/.mcp.json                        @wtlinnertz
+/.claude/settings.json            @wtlinnertz
+/agent-os/standards/              @wtlinnertz
+/.specify/memory/constitution.md  @wtlinnertz

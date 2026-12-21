@@ -1,0 +1,98 @@
+# Thin caller: the gate logic lives in the central pipeline-gates repo, pinned below.
+# New-PipelineProject.ps1 fills in the gates repo, commit and version from kit.config.psd1.
+# Actions are pinned to commit SHAs; Dependabot (.github/dependabot.yml) keeps them current.
+name: pipeline-gates
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    name: EARS lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: wtlinnertz/pipeline-gates@3172870907f9bad42b697612709cb630a146bc6a # v2.0.2
+        with:
+          gate: lint
+
+  test-and-trace:
+    name: Tests and traceability
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # rtm reads Refs: lines from full history
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      # Add your project's runtime setup and dependency install here (Phase 5),
+      # e.g. pip install -r requirements.txt, or setup-node + npm ci.
+      - uses: wtlinnertz/pipeline-gates@3172870907f9bad42b697612709cb630a146bc6a # v2.0.2
+        with:
+          gate: test
+      - uses: wtlinnertz/pipeline-gates@3172870907f9bad42b697612709cb630a146bc6a # v2.0.2
+        with:
+          gate: rtm
+          require-commits: ${{ github.event_name == 'pull_request' }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: rtm
+          path: rtm.md
+          if-no-files-found: ignore
+
+  mermaid:
+    name: Mermaid diagrams render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - if: hashFiles('package.json') != ''
+        run: npm ci
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: wtlinnertz/pipeline-gates@3172870907f9bad42b697612709cb630a146bc6a # v2.0.2
+        with:
+          gate: mermaid
+
+  security:
+    name: Security scans
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # scan every commit, not just the latest
+      # Add your org's approved scanners below as more blocking steps (runbook 0b step 10).
+      - name: Secrets (gitleaks, checksum-verified)
+        env:
+          GITLEAKS_VERSION: "8.30.1"
+          GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+        run: |
+          set -euo pipefail
+          url="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfL -o "$RUNNER_TEMP/gitleaks.tgz" "$url"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --exit-code 1 .
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Dependencies (npm audit, high and critical)
+        if: hashFiles('package.json') != ''
+        run: npm audit --audit-level=high

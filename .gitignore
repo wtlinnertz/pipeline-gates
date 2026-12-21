@@ -2,3 +2,12 @@ __pycache__/
 *.egg-info/
 build/
 dist/
+node_modules/
+puppeteer-local.json
+rtm.md
+test-results/
+.claude/worktrees/
+.claude/settings.local.json
+.env
+*.pem
+*.key
