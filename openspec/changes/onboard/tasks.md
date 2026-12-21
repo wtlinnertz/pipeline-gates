@@ -4,7 +4,7 @@ Start only after the owner has decided the disagreement table and approved the r
 
 ## 1. Test names
 
-- [ ] 1.1 Rename the 33 tests per `design.md` as one edit; verify `git grep -nw <old name>` finds nothing outside this change and the suite still passes.
+- [x] 1.1 Rename the 33 tests per `design.md` as one edit; verify `git grep -nw <old name>` finds nothing outside this change and the suite still passes.
 
 ## 2. Characterization tests
 
