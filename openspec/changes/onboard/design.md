@@ -31,9 +31,9 @@ Each decision below is a recommendation for the owner. None is applied yet.
 | 2 | CI takes `gate: lint \| test \| rtm \| mermaid` | `action.yml` also passes `all` through, and has `require-commits` and `out` inputs | Code is right. Document `all` and both inputs |
 | 3 | The action needs Python 3.11+; "nothing is installed" | True of the action itself, but `mermaid` needs Node and mermaid-cli from the caller, `test` needs the project's runtime, and `rtm` with required commits needs full git history (`fetch-depth: 0`) | Code is right. Say what the caller sets up |
 | 4 | Local `pipeline-gates all` gives the "same checks as CI except the security scans" | CI requires commits on pull requests; `all` does only with `--require-commits` | Code is right. Show `all --require-commits` |
-| 5 | Run locally with `uv tool install`, then `pipeline-gates all` | Works, and so does `python -m pipeline_gates`. Windows Smart App Control blocks uv's launcher (`AGENTS.md`) | Add the `python -m pipeline_gates` form, as AGENTS.md has it |
+| 5 | Run locally with `uv tool install`, then `pipeline-gates all` | Works, and so does `python -P -m pipeline_gates`. Windows Smart App Control blocks uv's launcher (`AGENTS.md`) | Add the `python -P -m pipeline_gates` form, as AGENTS.md has it |
 | 6 | "Dependencies: none. Python standard library only" | No Python packages, but `rtm` runs `git` and `mermaid` runs `npx mmdc` | Code is right. Name the external tools |
-| 7 | `python -m unittest ...` "(28 tests)" | The file has 31 test methods | Drop the count (roadmap item 131); step 9 moves to pytest |
+| 7 | `python -m unittest ...` "(28 tests)" | The file has 33 test methods | Drop the count (roadmap item 131); step 9 moves to pytest |
 | 8 | A requirement counts only if a test with its ID "in the name" ran and passed | The class name counts too, any failing test with the ID fails it, and `--require-commits` also needs a commit | Code is right. Say "name or class name" and the other two rules |
 | 9 | Config is each project's `tools/gates.toml` | `--config` picks another file and `--roots` replaces the spec roots | Code is right. Document both options |
 
@@ -75,6 +75,8 @@ a test whose logic would have to change to prove what its name says; see `findin
 | 29 | `test_roots_flag_lints_a_folder_outside_the_config` | `test_REQ_545_roots_flag_lints_a_folder_outside_the_config` | |
 | 30 | `test_specs_on_but_no_test_command_fails` | `test_REQ_516_specs_on_but_no_test_command_fails` | |
 | 31 | `test_config_reads_all_sections` | `test_REQ_538_REQ_540_config_reads_all_sections` | |
+| 32 | `test_run_line_uses_safe_path` | `test_REQ_551_REQ_SEC_505_run_line_uses_safe_path` | |
+| 33 | `test_package_in_the_callers_repo_does_not_replace_the_gates` | `test_REQ_SEC_505_package_in_the_callers_repo_does_not_replace_the_gates` | |
 
 ## Partly proven
 
@@ -95,12 +97,13 @@ step 8 adds characterization tests for them, so the renamed tests stay unchanged
 | 27 | REQ-507, REQ-517, REQ-518 | the SKIPPED message, and that no matrix is written |
 | 28 | REQ-515, REQ-529 | a non-zero status passed through, the sort order, and writing on a failing run |
 | 31 | REQ-538, REQ-540 | the JUnit patterns, and every default but the design folder |
+| 32 | REQ-551 | the caller's Python, and PYTHONPATH on the action's source folder |
 
 ## Requirements no existing test proves
 
 These need a characterization test in step 8: REQ-505, REQ-508, REQ-511, REQ-514, REQ-519, REQ-520,
 REQ-522, REQ-531, REQ-534, REQ-536, REQ-537, REQ-539, REQ-541, REQ-542, REQ-543, REQ-544, REQ-546,
-REQ-547, REQ-548, REQ-549, REQ-550, REQ-551, REQ-552, REQ-553, REQ-SEC-500, REQ-SEC-501, REQ-SEC-502,
+REQ-547, REQ-548, REQ-549, REQ-550, REQ-552, REQ-553, REQ-SEC-500, REQ-SEC-501, REQ-SEC-502,
 REQ-SEC-503 and REQ-SEC-504. The class-name scenario of REQ-523 needs one too (finding T3).
 
 ## Review

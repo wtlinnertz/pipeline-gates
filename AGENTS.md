@@ -6,8 +6,8 @@ For every agent and every tool that works in this repository. People follow the 
 
 - Install: `npm ci` (mermaid-cli, for the diagram gate)
 - Build: none yet. Write the project's build command here in Phase 5.
-- Tests: `python -m pipeline_gates test` (runs `[tests] command` in `tools/gates.toml`)
-- Every gate a pull request runs, except the security scans: `python -m pipeline_gates all --require-commits`
+- Tests: `python -P -m pipeline_gates test` (runs `[tests] command` in `tools/gates.toml`)
+- Every gate a pull request runs, except the security scans: `python -P -m pipeline_gates all --require-commits`
 
 Run the last one before you open a pull request, with your work committed. Until Phase 4 the spec gates print `SKIPPED`.
 
@@ -18,7 +18,7 @@ checkout's `central/pipeline-gates/src`, the pinned release, for one call only. 
 
 ```powershell
 $saved = $env:PYTHONPATH; $env:PYTHONPATH = '<kit>\central\pipeline-gates\src'
-try { python -m pipeline_gates all --require-commits } finally { $env:PYTHONPATH = $saved }
+try { python -P -m pipeline_gates all --require-commits } finally { $env:PYTHONPATH = $saved }
 ```
 
 Roadmap item 139 will let the kit's scripts do this for any repo.

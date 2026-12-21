@@ -28,8 +28,8 @@ Source: `action.yml` (`runs`)
 - **WHEN** the input is not set
 - **THEN** no commit is required
 
-### Requirement: REQ-551 Source folder on PYTHONPATH
-WHEN the action runs, THE action SHALL use the Python that the caller set up, with PYTHONPATH set to the source folder of the action.
+### Requirement: REQ-551 Python command and source folder
+WHEN the action runs, THE action SHALL start the gates as python -P -m pipeline_gates, using the Python that the caller set up, with PYTHONPATH set to the source folder of the action.
 
 Source: `action.yml` (`runs`)
 
@@ -63,3 +63,12 @@ Source: `action.yml` (`runs`)
 #### Scenario: Review of the steps
 - **WHEN** the action's steps are read
 - **THEN** no step installs a package or fetches anything
+
+### Requirement: REQ-SEC-505 Working directory not on the import path
+THE action SHALL start Python with the -P option, so that the caller's working directory is not on the import path.
+
+Source: `action.yml` (`runs`), v2.0.3, PR #1
+
+#### Scenario: Package of the same name in the checkout
+- **WHEN** the caller's checkout holds its own `pipeline_gates` package
+- **THEN** the action's gates run and the caller's package does not
