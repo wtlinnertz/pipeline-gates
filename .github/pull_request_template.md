@@ -4,7 +4,7 @@
 
 ## Checks
 
-- [ ] `pipeline-gates all --require-commits` passes locally
+- [ ] `python -m pipeline_gates all --require-commits` passes locally, with `PYTHONPATH` on the kit checkout's `central/pipeline-gates/src`
 - [ ] Spec, tasks and code are in this one PR (Phases 4 and 5 together)
 
 ## Requirements
