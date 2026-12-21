@@ -37,3 +37,8 @@ blocks a merge only if branch protection requires a code owner's review.
 
 Limit, not a bug: only backtick fences mark a diagram file, so a tilde-fenced mermaid block is not
 checked.
+
+## Found in tasks 1 and 2
+
+- Low `src/pipeline_gates/cli.py:29`: `_say` does not flush, so when output is piped, as in CI, the test command's output comes before the `test: running:` line.
+- Low `tests/test_gates.py:72`: every test leaves its temp folder behind; `setUp` makes one and nothing removes it.

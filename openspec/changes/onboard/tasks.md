@@ -8,7 +8,7 @@ Start only after the owner has decided the disagreement table and approved the r
 
 ## 2. Characterization tests
 
-- [ ] 2.1 Add a test for each requirement `design.md` lists as unproven or partly proven; show each one fails with the code broken in a scratch copy, record that in this change, and verify the suite passes.
+- [x] 2.1 Add a test for each requirement `design.md` lists as unproven or partly proven; show each one fails with the code broken in a scratch copy, record that in this change, and verify the suite passes.
 
 ## 3. Run the gates here
 

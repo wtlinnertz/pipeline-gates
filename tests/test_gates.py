@@ -3,14 +3,18 @@
 Run from central/pipeline-gates:  python -m unittest discover -s tests -v
 """
 
+import io
 import os
+import re
 import shlex
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -71,6 +75,16 @@ class Base(unittest.TestCase):
         reqs, bad = parse_file(write(self.tmp, "spec.md", text))
         return lint(reqs, bad)
 
+    def gates(self, *argv: str) -> tuple[int, str, str]:
+        """Run the command line in the temp folder: (exit status, stdout, stderr)."""
+        out, err = io.StringIO(), io.StringIO()
+        with cwd(self.tmp), redirect_stdout(out), redirect_stderr(err):
+            try:
+                code = cli.main(list(argv))
+            except SystemExit as e:  # argparse: --version and usage errors
+                code = e.code
+        return code, out.getvalue(), err.getvalue()
+
 
 class ParsingAndLint(Base):
     def test_REQ_510_valid_speckit_spec_passes(self):
@@ -115,6 +129,19 @@ class ParsingAndLint(Base):
     def test_REQ_506_missing_spec_root_raises(self):
         with self.assertRaises(FileNotFoundError):
             load([str(self.tmp / "nope")])
+
+    def test_REQ_504_malformed_ids_carry_their_file_and_line(self):
+        path = write(self.tmp, "spec.md", "# Spec\n\n- REQ-01: THE system SHALL do A.\nSee REQ_PERF_001.\n")
+        _, bad = parse_file(path)
+        self.assertEqual([(b.token, b.path, b.line) for b in bad],
+                         [("REQ-01", str(path), 3), ("REQ_PERF_001", str(path), 4)])
+
+    def test_REQ_505_folder_roots_are_searched_for_spec_md_and_file_roots_are_read(self):
+        for rel, rid in (("root/a/spec.md", "REQ-001"), ("root/b/c/spec.md", "REQ-002"),
+                         ("root/notes.md", "REQ-003"), ("other.md", "REQ-004")):
+            write(self.tmp, rel, f"- {rid}: THE system SHALL do A.\n")
+        reqs, _ = load([str(self.tmp / "root"), str(self.tmp / "other.md")])
+        self.assertEqual([r.id for r in reqs], ["REQ-001", "REQ-002", "REQ-004"])
 
 
 class Traceability(Base):
@@ -196,6 +223,11 @@ class Traceability(Base):
         self.assertEqual(st["REQ-SEC-001"], "NO COMMIT")
         self.assertEqual(len(failures), 1)
 
+    def test_REQ_523_an_id_only_in_the_class_name_counts(self):
+        write(self.tmp, "test-results/junit.xml",
+              '<testsuite><testcase classname="Test_REQ_001" name="test_a"/></testsuite>')
+        self.assertEqual(read_junit([str(self.tmp / "test-results/*.xml")])["REQ-001"].passed, ["Test_REQ_001::test_a"])
+
 
 class Mermaid(Base):
     def test_REQ_532_finds_nested_design_docs_with_mermaid_only(self):
@@ -221,6 +253,57 @@ class Mermaid(Base):
 
     def test_REQ_533_no_design_docs_passes(self):
         self.assertEqual(mermaid.check([str(self.tmp / "docs/designs")]), [])
+
+    def render(self, *codes: int, ci: str | None = None, npx: str | None = "npx"):
+        """The gate with npx faked, one exit code per document: (status, stdout, stderr, commands)."""
+        write(self.tmp, "tools/gates.toml", "")
+        for i in range(len(codes)):
+            write(self.tmp, f"docs/designs/{i}.md", "```mermaid\ngraph TD; A-->B\n```\n")
+        done = [subprocess.CompletedProcess([], c, "", f"Error: broken {i}" if c else "") for i, c in enumerate(codes)]
+        with mock.patch.dict(os.environ), mock.patch.object(mermaid.shutil, "which", return_value=npx), \
+                mock.patch.object(mermaid.subprocess, "run", side_effect=done) as run:
+            os.environ.pop("CI", None)
+            if ci:
+                os.environ["CI"] = ci
+            result = self.gates("mermaid")
+        return *result, [call.args[0] for call in run.call_args_list]
+
+    def test_REQ_533_no_design_folder_prints_ok_without_node(self):
+        self.assertEqual(self.render(npx=None), (0, "mermaid: OK\n", "", []))
+
+    def test_REQ_534_every_document_is_rendered_and_the_broken_one_reported(self):
+        code, _, err, commands = self.render(1, 0)
+        self.assertEqual(code, 1)
+        self.assertEqual([Path(c[c.index("-i") + 1]).name for c in commands], ["0.md", "1.md"])
+        self.assertIn(f"{Path('docs/designs/0.md')}: Mermaid failed to render.\nError: broken 0", err)
+        self.assertNotIn("1.md", err)
+
+    def test_REQ_536_missing_npx_fails_and_says_how_to_install_it(self):
+        code, _, err, commands = self.render(0, npx=None)
+        self.assertEqual((code, commands), (1, []))
+        self.assertIn("Install Node.js", err)
+        self.assertIn("npm ci", err)
+
+    def test_REQ_537_browser_settings_file_for_ci_and_local(self):
+        def settings(ci):
+            command = self.render(0, ci=ci)[3][0]
+            return command[command.index("-p") + 1] if "-p" in command else None
+
+        self.assertIsNone(settings(None))
+        write(self.tmp, "puppeteer-local.json", "{}")
+        self.assertEqual(settings("true"), "puppeteer-local.json")
+        write(self.tmp, ".github/puppeteer-ci.json", "{}")
+        self.assertEqual(settings("true"), ".github/puppeteer-ci.json")
+        self.assertEqual(settings(None), "puppeteer-local.json")
+
+    def test_REQ_SEC_501_renderer_is_run_without_installing_it(self):
+        code, _, _, commands = self.render(1)
+        self.assertEqual(commands[0][:3], ["npx", "--no-install", "mmdc"])
+        self.assertEqual((code, len(commands)), (1, 1))
+
+    def test_REQ_SEC_502_ci_browser_settings_are_not_used_outside_ci(self):
+        write(self.tmp, ".github/puppeteer-ci.json", "{}")
+        self.assertNotIn("-p", self.render(0)[3][0])
 
 
 class Cli(Base):
@@ -271,6 +354,237 @@ class Cli(Base):
         self.assertTrue(cfg.test_command.startswith("pytest"))
         self.assertEqual(cfg.design_dirs, ["docs/designs"])
 
+    SPEC = str(Path("specs/a/spec.md"))
+
+    def spec(self, text: str) -> None:
+        """A repo whose spec is `text`."""
+        self.make_repo('["specs"]', "")
+        write(self.tmp, "specs/a/spec.md", text)
+
+    def results(self, *cases: tuple[str, str]) -> None:
+        write(self.tmp, "test-results/junit.xml", junit(list(cases)))
+
+    def matrix(self) -> str:
+        return (self.tmp / "rtm.md").read_text(encoding="utf-8")
+
+    def test_REQ_506_missing_root_fails_lint_and_rtm_and_is_named(self):
+        self.make_repo('["no/such/root"]', "")
+        for gate in ("lint", "rtm"):
+            with self.subTest(gate=gate):
+                code, _, err = self.gates(gate)
+                self.assertEqual(code, 1)
+                self.assertIn("'no/such/root' does not exist", err)
+
+    def test_REQ_507_lint_without_roots_prints_skipped(self):
+        self.make_repo("[]", "")
+        code, out, _ = self.gates("lint")
+        self.assertEqual(code, 0)
+        self.assertIn("lint: SKIPPED. [specs] roots is empty", out)
+
+    def test_REQ_508_roots_without_requirements_fail_lint(self):
+        self.spec("# Nothing here\n")
+        code, _, err = self.gates("lint")
+        self.assertEqual(code, 1)
+        self.assertIn("no requirements found", err)
+
+    def test_REQ_509_non_ears_report_has_file_line_and_id(self):
+        self.spec("# Spec\n\n- REQ-001: Orders should be fast.\n")
+        code, _, err = self.gates("lint")
+        self.assertEqual(code, 1)
+        self.assertIn(f"{self.SPEC}:3: REQ-001 is not EARS", err)
+
+    def test_REQ_511_requirement_without_text_fails_lint(self):
+        self.spec("### Requirement: REQ-001 Orders\n### Requirement: REQ-002 Log\nTHE system SHALL log it.\n")
+        code, _, err = self.gates("lint")
+        self.assertEqual(code, 1)
+        self.assertIn(f"{self.SPEC}:1: REQ-001 has no requirement text", err)
+
+    def test_REQ_512_every_place_of_a_duplicate_id_is_listed(self):
+        self.spec("- REQ-001: THE system SHALL do A.\n- REQ-001: THE system SHALL do B.\n")
+        write(self.tmp, "specs/b/spec.md", "- REQ-001: THE system SHALL do C.\n")
+        code, _, err = self.gates("lint")
+        self.assertEqual(code, 1)
+        self.assertIn(f"{self.SPEC}:1, {self.SPEC}:2, {Path('specs/b/spec.md')}:1", err)
+
+    def test_REQ_513_malformed_id_report_has_file_line_and_format(self):
+        self.spec("- REQ-001: THE system SHALL do A.\n- REQ-01: THE system SHALL do B.\n")
+        code, _, err = self.gates("lint")
+        self.assertEqual(code, 1)
+        self.assertIn(f"{self.SPEC}:2: 'REQ-01' is not a valid ID. Use REQ-ddd or REQ-SEC-ddd", err)
+
+    def test_REQ_514_clean_lint_prints_the_count(self):
+        self.spec("- REQ-001: THE system SHALL do A.\n- REQ-002: THE system SHALL do B.\n")
+        self.assertEqual(self.gates("lint"), (0, "lint: 2 requirements OK\n", ""))
+
+    def test_REQ_515_status_of_the_shell_command_is_passed_through(self):
+        self.make_repo('["specs"]', "exit 3")  # exit is a shell builtin, so this also needs the shell
+        self.assertEqual(self.gates("test")[0], 3)
+
+    def test_REQ_517_no_command_and_no_roots_prints_skipped(self):
+        self.make_repo("[]", "")
+        code, out, _ = self.gates("test")
+        self.assertEqual(code, 0)
+        self.assertIn("test: SKIPPED", out)
+
+    def test_REQ_518_rtm_without_roots_prints_skipped_and_writes_nothing(self):
+        self.make_repo("[]", "")
+        code, out, _ = self.gates("rtm")
+        self.assertEqual(code, 0)
+        self.assertIn("rtm: SKIPPED", out)
+        self.assertFalse((self.tmp / "rtm.md").exists())
+
+    def test_REQ_519_roots_without_requirements_fail_rtm(self):
+        self.spec("# Nothing here\n")
+        self.results(("test_a", "pass"))
+        code, _, err = self.gates("rtm")
+        self.assertEqual(code, 1)
+        self.assertIn("no requirements found", err)
+
+    def test_REQ_520_every_file_of_every_pattern_is_read(self):
+        self.spec("".join(f"- REQ-00{n}: THE system SHALL do {n}.\n" for n in (1, 2, 3)))
+        write(self.tmp, "tools/gates.toml",
+              '[specs]\nroots = ["specs"]\n[tests]\njunit = ["test-results/*.xml", "build/**/junit.xml"]\n')
+        for rel, name in (("test-results/a.xml", "test_REQ_001_a"), ("test-results/b.xml", "test_REQ_002_b"),
+                          ("build/x/y/junit.xml", "test_REQ_003_c")):
+            write(self.tmp, rel, junit([(name, "pass")]))
+        self.assertEqual(self.gates("rtm")[0], 0, self.matrix())
+
+    def test_REQ_522_truncated_result_file_is_named(self):
+        self.spec("- REQ-001: THE system SHALL do A.\n")
+        write(self.tmp, "test-results/cut.xml", '<testsuite><testcase name="test_REQ')
+        code, _, err = self.gates("rtm")
+        self.assertEqual(code, 1)
+        self.assertIn("cut.xml is not valid JUnit XML", err)
+
+    def test_REQ_525_skipped_only_and_no_test_fail_the_gate(self):
+        self.spec("- REQ-001: THE system SHALL do A.\n")
+        for case, status in ((("test_REQ_001_a", "skip"), "SKIPPED ONLY"), (("test_a", "pass"), "NO TEST")):
+            with self.subTest(status=status):
+                self.results(case)
+                self.assertEqual(self.gates("rtm")[0], 1)
+                self.assertIn(f"| {status} |", self.matrix())
+
+    def test_REQ_529_matrix_is_sorted_and_written_on_a_failing_run(self):
+        long = "THE system SHALL " + "x" * 80
+        self.spec(f"- REQ-002: {long}\n- REQ-001: THE system SHALL do A.\n")
+        self.results(("test_REQ_001_a", "pass"))
+        sha = subprocess.run(["git", "-C", str(self.tmp), "rev-parse", "HEAD"], check=True,
+                             capture_output=True, text=True).stdout[:8]
+        self.assertEqual(self.gates("rtm")[0], 1)
+        self.assertEqual(self.matrix().splitlines()[2:], [
+            "| Requirement | Statement | Passing tests | Commits | Status |",
+            "| --- | --- | --- | --- | --- |",
+            f"| REQ-001 | THE system SHALL do A. | tests.test_orders::test_REQ_001_a | {sha} | OK |",
+            f"| REQ-002 | {long[:77]}... | - | - | NO TEST |"])
+
+    def test_REQ_530_REQ_554_unknown_id_is_warned_about_and_listed_and_the_gate_passes(self):
+        self.spec("- REQ-001: THE system SHALL do A.\n")
+        self.results(("test_REQ_001_a", "pass"), ("test_REQ_999_b", "pass"))
+        code, _, err = self.gates("rtm")
+        self.assertEqual(code, 0)
+        self.assertIn("warning: tests reference REQ-999", err)
+        self.assertTrue(self.matrix().endswith("| OK |\n\nTests reference IDs that no spec defines: REQ-999\n"))
+
+    def test_REQ_531_history_that_cannot_be_read_fails_with_gits_message(self):
+        write(self.tmp, "tools/gates.toml", '[specs]\nroots = ["specs"]\n')
+        write(self.tmp, "specs/a/spec.md", "- REQ-001: THE system SHALL do A.\n")
+        self.results(("test_REQ_001_a", "pass"))
+        with mock.patch.dict(os.environ, {"LC_ALL": "C"}):
+            code, _, err = self.gates("rtm")
+        self.assertEqual(code, 1)
+        self.assertIn("not a git repository", err)
+
+    def test_REQ_SEC_500_an_id_in_a_comment_is_not_coverage(self):
+        self.spec("- REQ-001: THE system SHALL do A.\n")
+        write(self.tmp, "tests/test_a.py", "# REQ-001\ndef test_a(): pass\n")
+        self.results(("test_a", "pass"))
+        self.assertEqual(self.gates("rtm")[0], 1)
+        self.assertIn("| NO TEST |", self.matrix())
+
+    def test_REQ_538_every_setting_is_read_from_the_given_or_default_file(self):
+        text = ('[specs]\nroots = ["r"]\n[tests]\ncommand = "c"\njunit = ["j.xml", "k.xml"]\n'
+                '[mermaid]\ndesign_dirs = ["d"]\n')
+        write(self.tmp, "tools/gates.toml", text)
+        write(self.tmp, "other.toml", text.replace('"r"', '"other"'))
+        with cwd(self.tmp):
+            cfg = load_config()
+        self.assertEqual((cfg.spec_roots, cfg.test_command, cfg.junit, cfg.design_dirs),
+                         (["r"], "c", ["j.xml", "k.xml"], ["d"]))
+        self.assertIn("'other' does not exist", self.gates("lint", "--config", "other.toml")[2])
+
+    def test_REQ_539_missing_config_fails_with_advice(self):
+        code, _, err = self.gates("lint")
+        self.assertEqual(code, 1)
+        self.assertIn("Run from the repo root, or pass --config", err)
+
+    def test_REQ_540_defaults_of_an_empty_file(self):
+        cfg = load_config(str(write(self.tmp, "gates.toml", "")))
+        self.assertEqual((cfg.spec_roots, cfg.test_command, cfg.junit, cfg.design_dirs),
+                         ([], "", ["test-results/*.xml"], ["docs/designs"]))
+
+    def test_REQ_541_a_single_junit_string_is_one_pattern(self):
+        cfg = load_config(str(write(self.tmp, "gates.toml", '[tests]\njunit = "out/*.xml"\n')))
+        self.assertEqual(cfg.junit, ["out/*.xml"])
+
+    def test_REQ_542_invalid_toml_prints_the_parse_error(self):
+        write(self.tmp, "tools/gates.toml", '[tests]\ncommand = "C:\\Users\\x.exe"\n')
+        code, _, err = self.gates("lint")
+        self.assertEqual(code, 1)
+        self.assertRegex(err, r"\Apipeline-gates: .*line 2.*\n\Z")
+
+    def test_REQ_543_one_known_gate_is_required(self):
+        write(self.tmp, "tools/gates.toml", "")
+        for gate in ("lint", "test", "rtm", "mermaid", "all"):
+            with self.subTest(gate=gate):
+                self.assertEqual(self.gates(gate)[0], 0)
+        code, _, err = self.gates("security")
+        self.assertEqual(code, 2)
+        self.assertIn("usage:", err)
+
+    def run_all(self, failing: str | None = None) -> tuple[list[str], int, str]:
+        """`all` with each gate faked: (gates that ran, exit status, stderr). `failing` exits 5."""
+        write(self.tmp, "tools/gates.toml", "")
+        ran = []
+
+        def fake(gate):
+            return lambda *_: ran.append(gate) or (5 if gate == failing else 0)
+
+        order = ("lint", "test", "rtm", "mermaid")
+        with mock.patch.multiple(cli, **{f"run_{g}": fake(g) for g in order}):
+            code, _, err = self.gates("all")
+        return ran, code, err
+
+    def test_REQ_544_all_runs_in_order_and_stops_at_the_first_failure(self):
+        order = ["lint", "test", "rtm", "mermaid"]
+        self.assertEqual(self.run_all()[:2], (order, 0))
+        for i, gate in enumerate(order):
+            with self.subTest(failing=gate):
+                self.assertEqual(self.run_all(gate)[:2], (order[:i + 1], 5))
+
+    def test_REQ_546_version(self):
+        self.assertEqual(self.gates("--version"), (0, f"pipeline-gates {__version__}\n", ""))
+
+    def test_REQ_547_errors_are_printed_without_a_stack_trace(self):
+        write(self.tmp, "tools/gates.toml", "")
+        for error in (FileNotFoundError, ValueError, RuntimeError, OSError):
+            with self.subTest(error=error.__name__), mock.patch.object(cli, "run_lint", side_effect=error("boom")):
+                self.assertEqual(self.gates("lint"), (1, "", "pipeline-gates: boom\n"))
+
+    def test_REQ_548_messages_are_prefixed_and_split_over_the_streams(self):
+        self.spec("- REQ-001: Orders should be fast.\n")
+        _, out, err = self.gates("lint")
+        self.assertEqual(out, "")
+        self.assertTrue(err.startswith("lint: "), err)
+        self.results(("test_REQ_001_a", "pass"), ("test_REQ_999_b", "pass"))
+        _, out, err = self.gates("rtm")
+        self.assertRegex(out, r"\Artm: wrote .*\n\Z")
+        self.assertRegex(err, r"\Artm: warning: .*\n\Z")
+
+    def test_REQ_553_the_failed_gate_is_named(self):
+        for gate in ("lint", "test", "rtm", "mermaid"):
+            with self.subTest(gate=gate):
+                self.assertEqual(self.run_all(gate)[2], f"{gate}: FAILED\n")
+
 
 class Action(Base):
     """The command line in action.yml, run from a caller's checkout."""
@@ -297,6 +611,92 @@ class Action(Base):
                               capture_output=True, text=True)
         self.assertEqual(done.stdout.strip(), f"pipeline-gates {__version__}", done.stderr)
         self.assertEqual(done.returncode, 0)
+
+    def bash(self) -> str:
+        """Git's bash on Windows, where plain `bash` can be the WSL launcher."""
+        if os.name != "nt":
+            return "/bin/bash"
+        git = subprocess.run(["git", "--exec-path"], check=True, capture_output=True, text=True).stdout.strip()
+        return next(str(p / "usr/bin/bash.exe") for p in Path(git).parents if (p / "usr/bin/bash.exe").exists())
+
+    def run_action(self, path: str, **inputs: str) -> subprocess.CompletedProcess:
+        """Run action.yml's script in the caller's folder as GitHub does: fill in the expressions, then bash."""
+        head, step = (self.ROOT / "action.yml").read_text(encoding="utf-8").split("\nruns:\n")
+        values = {"github.action_path": str(self.ROOT)}
+        for name, default in re.findall(r'^  ([\w-]+):\n(?:    .*\n)*?    default: "?([^"\n]*)"?$', head, re.M):
+            values[f"inputs.{name}"] = default
+        values |= {f"inputs.{name.replace('_', '-')}": value for name, value in inputs.items()}
+        step = re.sub(r"\$\{\{ (\S+) \}\}", lambda m: values[m[1]], step)
+        settings, script = step.split("run: |\n")
+        file = Path(tempfile.mkdtemp()) / "step.sh"
+        file.write_text(textwrap.dedent(script), encoding="utf-8", newline="\n")
+        env = {**os.environ, "PATH": path, **dict(re.findall(r"^        (\w+): (.*)$", settings, re.M))}
+        env.pop("PYTHONSAFEPATH", None)
+        return subprocess.run([self.bash(), "--noprofile", "--norc", "-eo", "pipefail", str(file)],
+                              cwd=self.tmp, env=env, capture_output=True, text=True)
+
+    def run_real(self, **inputs: str) -> subprocess.CompletedProcess:
+        return self.run_action(str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"], **inputs)
+
+    def python_calls(self, **inputs: str) -> list[str]:
+        """What the script gives `python`: PYTHONPATH, then each argument. No other program is on PATH."""
+        fake = write(self.tmp, "bin/python", '#!/bin/bash\nprintf "%s\\n" "$PYTHONPATH" "$@"\n')
+        fake.chmod(0o755)
+        done = self.run_action(str(fake.parent), **inputs)
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        return done.stdout.splitlines()
+
+    def caller(self, spec: str = "- REQ-001: THE system SHALL do A.\n") -> None:
+        """A calling repo with one commit, one spec and one passing result."""
+        write(self.tmp, "tools/gates.toml", '[specs]\nroots = ["specs"]\n')
+        write(self.tmp, "specs/a/spec.md", spec)
+        write(self.tmp, "test-results/junit.xml", junit([("test_REQ_001_a", "pass")]))
+        git = ["git", "-C", str(self.tmp), "-c", "user.name=T", "-c", "user.email=t@example.com"]
+        subprocess.run(["git", "init", "-q", str(self.tmp)], check=True)
+        subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", "feat: a"], check=True)
+
+    def test_REQ_549_gate_runs_in_the_callers_folder_and_writes_the_matrix_to_out(self):
+        self.caller()
+        (self.tmp / "reports").mkdir()
+        for inputs, path in (({}, "rtm.md"), ({"out": "reports/m.md"}, "reports/m.md")):
+            with self.subTest(path=path):
+                done = self.run_real(gate="rtm", **inputs)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertIn("| REQ-001 |", (self.tmp / path).read_text(encoding="utf-8"))
+        self.assertRegex((self.ROOT / "action.yml").read_text(encoding="utf-8"), r"\n  gate:\n.*\n    required: true\n")
+
+    def test_REQ_550_only_lowercase_true_requires_commits(self):
+        self.assertIn("--require-commits", self.python_calls(gate="rtm", require_commits="true"))
+        self.assertNotIn("--require-commits", self.python_calls(gate="rtm"))
+        for value in ("True", "false", "1", ""):
+            with self.subTest(value=value):
+                self.assertNotIn("--require-commits", self.python_calls(gate="rtm", require_commits=value))
+
+    def test_REQ_551_python_on_path_gets_the_actions_source_folder(self):
+        self.assertEqual(self.python_calls(gate="lint"),
+                         [f"{self.ROOT}/src", "-P", "-m", "pipeline_gates", "lint", "--out", "rtm.md"])
+
+    def test_REQ_552_a_failing_gate_fails_the_step(self):
+        self.caller("- REQ-001: Orders should be fast.\n")
+        done = self.run_real(gate="lint")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("lint: FAILED", done.stderr)
+
+    def test_REQ_SEC_503_shell_characters_in_inputs_are_not_run(self):
+        self.caller()
+        name = "m.md; touch pwned; echo $(touch pwned)"
+        done = self.run_real(gate="rtm", out=name)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue((self.tmp / name).exists())
+        self.run_real(gate="$(touch pwned)")
+        self.run_real(gate="rtm", require_commits='" ]; touch pwned; [ "')
+        self.assertFalse((self.tmp / "pwned").exists())
+
+    def test_REQ_SEC_504_the_only_program_run_is_the_gates(self):
+        text = (self.ROOT / "action.yml").read_text(encoding="utf-8")
+        self.assertEqual((text.count("run: "), text.count("uses: ")), (1, 0))
+        # python_calls has no other program on PATH, so an install or a download would fail the step.
+        self.assertEqual(self.python_calls(gate="lint")[1:4], ["-P", "-m", "pipeline_gates"])
 
 
 if __name__ == "__main__":
