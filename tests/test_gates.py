@@ -4,9 +4,11 @@ Run: python -m pytest
 """
 
 import io
+import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -266,13 +268,26 @@ class Mermaid(Base):
     def test_REQ_533_no_design_docs_passes(self):
         self.assertEqual(mermaid.check([str(self.tmp / "docs/designs")]), [])
 
-    def render(self, *codes: int, ci: str | None = None, npx: str | None = "npx"):
-        """The gate with npx faked, one exit code per document: (status, stdout, stderr, commands)."""
+    CLI = Path("node_modules/@mermaid-js/mermaid-cli")
+
+    def doc(self, name: str):
+        write(self.tmp, f"docs/designs/{name}", "```mermaid\ngraph TD; A-->B\n```\n")
+
+    def install_cli(self, package: str = '{"bin": {"mmdc": "src/cli.js"}}', script: str | None = "src/cli.js"):
+        write(self.tmp, str(self.CLI / "package.json"), package)
+        if script:
+            write(self.tmp, str(self.CLI / script), "")
+
+    def render(self, *codes: int, ci: str | None = None, node: str | None = "node.exe", installed: bool = True):
+        """The gate with the Node lookup and the run faked, one exit code per document:
+        (status, stdout, stderr, commands)."""
         write(self.tmp, "tools/gates.toml", "")
+        if installed:
+            self.install_cli()
         for i in range(len(codes)):
-            write(self.tmp, f"docs/designs/{i}.md", "```mermaid\ngraph TD; A-->B\n```\n")
+            self.doc(f"{i}.md")
         done = [subprocess.CompletedProcess([], c, "", f"Error: broken {i}" if c else "") for i, c in enumerate(codes)]
-        with mock.patch.dict(os.environ), mock.patch.object(mermaid.shutil, "which", return_value=npx), \
+        with mock.patch.dict(os.environ), mock.patch.object(mermaid.shutil, "which", return_value=node), \
                 mock.patch.object(mermaid.subprocess, "run", side_effect=done) as run:
             os.environ.pop("CI", None)
             if ci:
@@ -281,7 +296,7 @@ class Mermaid(Base):
         return *result, [call.args[0] for call in run.call_args_list]
 
     def test_REQ_533_no_design_folder_prints_ok_without_node(self):
-        self.assertEqual(self.render(npx=None), (0, "mermaid: OK\n", "", []))
+        self.assertEqual(self.render(node=None, installed=False), (0, "mermaid: OK\n", "", []))
 
     def test_REQ_534_every_document_is_rendered_and_the_broken_one_reported(self):
         code, _, err, commands = self.render(1, 0)
@@ -290,11 +305,70 @@ class Mermaid(Base):
         self.assertIn(f"{Path('docs/designs/0.md')}: Mermaid failed to render.\nError: broken 0", err)
         self.assertNotIn("1.md", err)
 
-    def test_REQ_536_missing_npx_fails_and_says_how_to_install_it(self):
-        code, _, err, commands = self.render(0, npx=None)
+    def assert_not_started(self, result, says: str, not_says: str):
+        code, _, err, commands = result
         self.assertEqual((code, commands), (1, []))
-        self.assertIn("Install Node.js", err)
+        self.assertIn(f"mermaid: {says}", err)
+        self.assertNotIn(not_says, err)
         self.assertIn("npm ci", err)
+
+    def test_REQ_536_missing_node_fails_and_says_how_to_install_it(self):
+        self.assert_not_started(self.render(0, node=None), "Node.js not found", "mermaid-cli is not installed")
+
+    def test_REQ_536_missing_mermaid_cli_fails_and_says_how_to_install_it(self):
+        self.assert_not_started(self.render(0, installed=False), "mermaid-cli is not installed", "Node.js not found")
+
+    def test_REQ_536_damaged_mermaid_cli_install_counts_as_not_installed(self):
+        cases = {
+            "unreadable package.json": ("{not json", "src/cli.js"),
+            "not an object": ("[1]", "src/cli.js"),
+            "bin is a string": ('{"bin": "src/cli.js"}', "src/cli.js"),
+            "no bin.mmdc": ('{"bin": {}}', "src/cli.js"),
+            "bin.mmdc is not a string": ('{"bin": {"mmdc": 1}}', "src/cli.js"),
+            "empty bin.mmdc": ('{"bin": {"mmdc": ""}}', "src/cli.js"),
+            "script file absent": ('{"bin": {"mmdc": "src/cli.js"}}', None),
+        }
+        for name, (package, script) in cases.items():
+            with self.subTest(name):
+                shutil.rmtree(self.tmp / "node_modules", ignore_errors=True)
+                self.install_cli(package, script)
+                self.assert_not_started(self.render(0, installed=False),
+                                        "mermaid-cli is not installed", "Node.js not found")
+
+    def test_REQ_536_a_script_that_cannot_be_checked_counts_as_not_installed(self):
+        with mock.patch.object(mermaid.Path, "is_file", side_effect=PermissionError("denied")):
+            result = self.render(0)
+        self.assert_not_started(result, "mermaid-cli is not installed", "Node.js not found")
+
+    def test_REQ_SEC_506_file_names_reach_the_renderer_as_one_argument(self):
+        names = ["a&b.md", "a;b.md", "a%PATH%.md", "a^b.md", "a$HOME.md", "a'b.md", "a(b).md", "a b & (c).md"]
+        write(self.tmp, "tools/gates.toml", "")
+        # Python stands in for Node, and the package's script records what it was given.
+        self.install_cli('{"bin": {"mmdc": "record.py"}}', None)
+        write(self.tmp, str(self.CLI / "record.py"),
+              "import json, sys\nwith open('args.jsonl', 'a') as f:\n    f.write(json.dumps(sys.argv[1:]) + '\\n')\n")
+        for name in names:
+            self.doc(name)
+        with mock.patch.object(mermaid.shutil, "which", return_value=sys.executable):
+            code, _, err = self.gates("mermaid")
+        self.assertEqual((code, err), (0, ""))
+        calls = [json.loads(line) for line in (self.tmp / "args.jsonl").read_text().splitlines()]
+        self.assertEqual(sorted(c[c.index("-i") + 1] for c in calls),
+                         sorted(str(Path("docs/designs") / n) for n in names))
+
+    @unittest.skipUnless(os.name == "nt", "Windows command files")
+    def test_REQ_SEC_506_a_command_file_is_not_accepted_as_node(self):
+        write(self.tmp, "tools/gates.toml", "")
+        self.install_cli()
+        self.doc("a.md")
+        for launcher in ("node.cmd", "node.bat", "node.exe.cmd"):
+            with self.subTest(launcher):
+                folder = write(self.tmp, f"path-{launcher}/{launcher}", "@exit /b 0\n").parent
+                with mock.patch.dict(os.environ, {"PATH": str(folder)}), \
+                        mock.patch.object(mermaid.subprocess, "run") as run:
+                    code, _, err = self.gates("mermaid")
+                self.assertEqual((code, run.call_count), (1, 0))
+                self.assertIn("mermaid: Node.js not found", err)
 
     def test_REQ_537_browser_settings_file_for_ci_and_local(self):
         def settings(ci):
@@ -310,8 +384,11 @@ class Mermaid(Base):
 
     def test_REQ_SEC_501_renderer_is_run_without_installing_it(self):
         code, _, _, commands = self.render(1)
-        self.assertEqual(commands[0][:3], ["npx", "--no-install", "mmdc"])
         self.assertEqual((code, len(commands)), (1, 1))
+        output = commands[0][-1]
+        self.assertEqual(commands[0], ["node.exe", str(self.CLI / "src/cli.js"),
+                                       "-i", str(Path("docs/designs/0.md")), "-o", output])
+        self.assertEqual(Path(output).name, "out0.md")
 
     def test_REQ_SEC_502_ci_browser_settings_are_not_used_outside_ci(self):
         write(self.tmp, ".github/puppeteer-ci.json", "{}")

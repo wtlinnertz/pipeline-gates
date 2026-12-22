@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -50,18 +51,42 @@ def puppeteer_config() -> str | None:
     return None
 
 
+def find_node() -> str | None:
+    """Node itself. On Windows only an .exe counts."""
+    windows = os.name == "nt"
+    node = shutil.which("node.exe" if windows else "node")
+    if node and windows and not node.lower().endswith(".exe"):
+        return None
+    return node
+
+
+def renderer_script() -> Path | None:
+    """The mmdc script of the repo's own mermaid-cli, or None if it isn't installed."""
+    package = Path("node_modules/@mermaid-js/mermaid-cli")
+    try:
+        manifest = json.loads((package / "package.json").read_text(encoding="utf-8"))
+        script = package / manifest["bin"]["mmdc"]
+        return script if script.is_file() else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def check(dirs: list[str]) -> list[str]:
     docs = design_docs(dirs)
     if not docs:
         return []
-    npx = shutil.which("npx")
-    if not npx:
-        return ["npx not found. Install Node.js 22 and run 'npm ci' so mermaid-cli is available."]
+    node = find_node()
+    if not node:
+        return ["Node.js not found. Install Node.js 22 (22.13 or later), then run 'npm ci'."]
+    script = renderer_script()
+    if not script:
+        return ["mermaid-cli is not installed in this repo's node_modules. Run 'npm ci'. "
+                "If package.json does not list @mermaid-js/mermaid-cli, add it first."]
     errors = []
     cfg = puppeteer_config()
     with tempfile.TemporaryDirectory() as tmp:
         for i, doc in enumerate(docs):
-            cmd = [npx, "--no-install", "mmdc", "-i", str(doc), "-o", str(Path(tmp) / f"out{i}.md")]
+            cmd = [node, str(script), "-i", str(doc), "-o", str(Path(tmp) / f"out{i}.md")]
             if cfg:
                 cmd += ["-p", cfg]
             r = subprocess.run(cmd, capture_output=True, text=True)
