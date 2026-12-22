@@ -4,7 +4,7 @@
 # Active spec folders. Empty = spec gates SKIPPED.
 # Runbook step 4.1: roots = ["specs"]
 # Runbook step 7.3 (OpenSpec cutover): roots = ["openspec/specs"]
-roots = []
+roots = ["openspec/specs"]
 
 [tests]
 # Command that runs ALL tests and writes JUnit XML to the junit path below.
@@ -13,7 +13,7 @@ roots = []
 # Set in Phase 5, e.g.:
 #   pytest --junitxml=test-results/junit.xml
 #   npx jest --ci --reporters=default --reporters=jest-junit   (JEST_JUNIT_OUTPUT_DIR=test-results)
-command = ""
+command = "python -m pytest --junitxml=test-results/junit.xml"
 junit = ["test-results/*.xml"]
 
 [mermaid]
