@@ -6,22 +6,21 @@ are symlinks on Linux and junctions on Windows, which need no special rights. Fi
 tests are skipped only if Windows refuses to make one. Every test runs on Linux and Windows unless a task
 says otherwise.
 
-## 1. The way to a match
+## 1. Which files count (REQ-520)
 
-- [ ] 1.1 Add tests, named for REQ-556, for the function in `results.py` that gives the file to delete for a match or refuses it. In every case the repo is a folder `repo` with `.git` in a temporary folder, and the folder outside is its neighbour. Verify they pass after 1.2.
-  - Accepted, with the real path of the file: a relative match; one through a folder link that stays in the repo; an absolute path; an absolute path through a link that leads to the repo; `../` from a subfolder of the repo to another folder of it.
-  - Refused: a file outside, by `..` and by an absolute path; one whose first folder is a link that leads out; `away/ret/r.xml`, where `away` leads out and `ret` in there leads back in; `l/r.xml`, where `l` leads to a link in the temporary folder that leads back in; `up/repo/real/r.xml`, where `up` leads to the folder above the repo; a link loop.
-  - Windows only: the current folder is entered through a junction outside the repo to a subfolder of it, and the match is `../test-results/junit.xml`, with a file of that name both next to the junction and in the repo. Refused, and both files are untouched. With `t/a.xml` in the same folder: accepted.
-- [ ] 1.2 Add that function in `src/pipeline_gates/results.py`, as `design.md` decides. Verify the tests of 1.1 pass and `git diff --stat` does not list `programs.py`.
+- [ ] 1.1 Add REQ-520 tests, through `rtm`: a passing `test_REQ_001_a` counts in a file with the root `testsuite` and in one with the root `testsuites`; in a file with the root `report`, directly and inside a `testsuite` there, it does not count and `REQ-001` has `NO TEST`, also when a real result file for another requirement is next to it. Verify they pass after 1.2.
+- [ ] 1.2 Add `JUNIT_ROOTS` in a new `src/pipeline_gates/results.py` and use it in `read_junit`, as `design.md` decides. Verify the tests of 1.1 and every REQ-520, REQ-521 and REQ-522 test pass, and that `git grep -n '"testsuites"' -- src` finds one line.
 
 ## 2. Clean start (REQ-556)
 
-- [ ] 2.1 Add tests for what is deleted: two matching files, one with root `testsuites` and one with `testsuite`, are gone when the command starts (the command records what it sees) and the output has `removed 2`; with no match it has `removed 0`; a result file that git tracks is deleted; a file matched by two patterns, and one matched also through a link in the repo, are deleted and counted once; two hard links in the repo to one file are both deleted. Verify they pass after 2.4.
-- [ ] 2.2 Add tests for what is left alone, with the pattern `**/*.xml` and a real result file next to each that is deleted: another root; a root `testsuite` in a namespace; a `testsuite` inside another root; an empty file; a `testsuite` that breaks off; an unknown encoding (`LookupError`) and a multi-byte one (`ValueError`); a folder named `a.xml`; on Linux, a named pipe `p.xml`, without hanging, also when the command writes no result. Each is untouched and the command runs. Verify they pass after 2.4.
+- [ ] 2.1 Add tests for what is deleted: two matching files, one with root `testsuites` and one with `testsuite`, are gone when the command starts (the command records what it sees) and the output has `removed 2`; with no match it has `removed 0`; a result file that git tracks is deleted; a file matched by two patterns is deleted and counted once; two hard links in the repo to one file are both deleted; a file given by the real absolute path of the repo, and one given as `../` from a subfolder of the repo to another folder of it, are deleted; with the current folder entered through a link above the repo, a file given by a relative pattern is deleted. Verify they pass after 2.4.
+- [ ] 2.2 Add tests for what is left alone, with the pattern `**/*.xml` and a real result file next to each that is deleted: another root; a root `testsuite` in a namespace; a `testsuite` inside another root; an empty file; a `testsuite` that breaks off; an unknown encoding (`LookupError`) and a multi-byte one (`ValueError`); a folder named `a.xml`; on Linux, a named pipe `p.xml`, without hanging, also when the command writes no result; an ordinary XML file and a folder reached through a link that leads out, and an ordinary XML file that is itself a link. Each is untouched and the command runs. Verify they pass after 2.4.
 - [ ] 2.3 Add tests for each refusal. Each has one valid result file before the bad match in sorted order and one after it; the test asserts that order, because `../` and `/` sort before letters. Verify, after 2.4, that all files are untouched, also outside the repo, that the command did not run, that the status is 1 and that the message names the match.
-  - The match is a link: to a result file in the repo, to one outside, to nothing, and a folder link whose own name matches.
-  - The match is outside the repo: by `..`, by an absolute path, through a folder link that leads out, and through one that leads out and back in.
-  - The match cannot be checked: opening it is faked to raise `PermissionError`, then `os.readlink` is faked to raise `ValueError`, each for that file only.
+  - The result file is a link, to a result file in the repo and to one outside.
+  - It is reached through a folder link that stays in the repo; one that leads out; `away/ret/r.xml`, where `away` leads out and `ret` in there leads back in; and `up/repo/real/r.xml`, where `up` leads to the folder above the repo.
+  - It is outside the repo, by `..` and by an absolute path.
+  - The match cannot be checked: a link to nothing; and a file for which opening is faked to raise `PermissionError`, for that file only.
+  - Windows only: the current folder is entered through a junction outside the repo to a subfolder of it, and the pattern is `../test-results/*.xml`, with a file of the same name both next to the junction and in the repo.
 - [ ] 2.4 Add `clear_results` in `src/pipeline_gates/results.py` and call it in `run_test` before the command, with the messages in `design.md`, standard library only. Verify the tests of 2.1 to 2.3 pass.
 - [ ] 2.5 Add tests for a file that cannot be deleted: with `os.remove` faked to raise `PermissionError` for the second of three files on every platform, and on Windows also with a real read-only file. The gate names it, says that 1 was already deleted, exits 1, leaves the third file and the command did not run. With `os.remove` faked to raise `FileNotFoundError` for one file, the command runs and that file is not counted. Verify they pass.
 - [ ] 2.6 Add tests that with no test command nothing is deleted, with spec roots (exit 1) and without (exit 0). Verify a matching result file is untouched in both.
@@ -31,7 +30,7 @@ says otherwise.
 - [ ] 3.1 Add REQ-557 tests: a command that exits 0 and writes nothing, one that writes only XML with another root, and one that writes a file that breaks off, each exit 1 with a message that has every pattern and `[tests] junit`. One that writes a result exits 0. One that writes nothing while an old result file was there exits 1. Verify they pass after 3.3.
 - [ ] 3.2 Add REQ-515 tests: a command that exits 3 gives status 3 and no message about missing results, both when it writes no result and when it writes one. Verify they pass after 3.3.
 - [ ] 3.3 Add `has_results` and use it in `run_test` when the command exits 0, as `design.md` decides. Verify the whole suite passes.
-- [ ] 3.4 Add to `README.md`, in the list and in the paragraph on coverage: the test gate deletes the JUnit files that match `[tests] junit` before it runs the command, tracked ones too; `git restore` brings back only what git has, so other files cannot be brought back; it refuses links and files outside the repo; the command must write a result; point the pattern at a folder that holds only results. Update the `test` line in the `cli.py` module text to match. Verify by reading both against REQ-556 and REQ-557.
+- [ ] 3.4 Add to `README.md`, in the list and in the paragraph on coverage: the test gate deletes the JUnit files that match `[tests] junit` before it runs the command, tracked ones too; `git restore` brings back only what git has, so other files cannot be brought back; it refuses result files outside the repo or behind a link; `rtm` counts only files with the root `testsuite` or `testsuites`; the command must write a result; point the pattern at a folder that holds only results. Update the `test` line in the `cli.py` module text to match. Verify by reading both against REQ-520, REQ-556 and REQ-557.
 
 ## 4. Real check on the owner's Windows laptop
 
@@ -51,6 +50,6 @@ In PowerShell, in a new throwaway git repo outside this one. Use `python -P -m p
 
 ## Workflow follow-up
 
-- Commits that carry this work have one line `Refs: REQ-515, REQ-556, REQ-557`.
-- The normal gates read `openspec/specs`, so they check REQ-556 and REQ-557 only once this change is
-  archived. Run `all --require-commits` again after archiving.
+- Commits that carry this work have one line `Refs: REQ-515, REQ-520, REQ-556, REQ-557`.
+- The normal gates read `openspec/specs`, so they check REQ-556, REQ-557 and the new text of REQ-515 and
+  REQ-520 only once this change is archived. Run `all --require-commits` again after archiving.

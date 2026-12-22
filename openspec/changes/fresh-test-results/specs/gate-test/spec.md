@@ -3,9 +3,9 @@
 ## ADDED Requirements
 
 ### Requirement: REQ-556 Clean start
-WHEN a test command is configured, THE test gate SHALL first delete the matching regular files whose XML root is testsuite or testsuites, no others, and print how many. If any match is a link, leaves the repo or cannot be checked, it SHALL delete nothing. In that case, or if a deletion fails, it SHALL name the file and fail without running the command.
+WHEN a test command is configured, THE test gate SHALL first delete only the matching regular files with the XML root testsuite or testsuites, and print how many. If any of those files is a link, is reached through a link or is outside the repo, or if any match cannot be checked, it SHALL delete nothing. Then, or if a deletion fails, it SHALL name the file and fail, not running the command.
 
-Source: `src/pipeline_gates/results.py` (`clear_results`); `src/pipeline_gates/cli.py` (`run_test`)
+Source: `src/pipeline_gates/results.py` (`clear_results`)
 
 #### Scenario: Results of an earlier run
 - **WHEN** two JUnit result files match the patterns and the command is about to run
@@ -16,32 +16,36 @@ Source: `src/pipeline_gates/results.py` (`clear_results`); `src/pipeline_gates/c
 - **THEN** the gate prints that it removed 0 and runs the command
 
 #### Scenario: Other files that match
-- **WHEN** a pattern such as `**/*.xml` also matches XML with another root, a file that cannot be parsed as XML, or a folder
+- **WHEN** a pattern such as `**/*.xml` also matches XML with another root, a file that cannot be parsed as XML, or a folder, also when it is reached through a link
 - **THEN** each of them is left as it is and the command runs
 
-#### Scenario: Match is a link
-- **WHEN** a match is itself a link, to a file or a folder, wherever it leads
+#### Scenario: Result file behind a link
+- **WHEN** a matching JUnit result file is itself a link, or is reached through a folder link below the current folder, whether the link stays in the repo, leads out, or leads out and back in
 - **THEN** nothing is deleted, the command does not run, and the gate names the match and exits 1
 
-#### Scenario: Match outside the repo
-- **WHEN** a pattern matches a file outside the repo, by `..` or by an absolute path, or reaches any file through a link in the repo that leads out, even if the way leads back in
+#### Scenario: Result file outside the repo
+- **WHEN** a pattern matches a JUnit result file outside the repo, by `..` or by an absolute path
 - **THEN** nothing is deleted, the command does not run, and the gate names the match and exits 1
 
-#### Scenario: Current folder entered through a link
-- **WHEN** the gate runs in a folder that was entered through a link and a pattern with `..` matches a file that is not in the repo, while the repo has a file of the same name
+#### Scenario: Repo entered through a link above it
+- **WHEN** the current folder was entered through a link above it and a relative pattern matches a result file below it
+- **THEN** the file is deleted and the command runs
+
+#### Scenario: Parent folder of a linked current folder
+- **WHEN** the gate runs in a folder that was entered through a link and a pattern with `..` matches a result file that is not in the repo, while the repo has a file of the same name
 - **THEN** neither file is deleted, the command does not run, and the gate names the match and exits 1
 
-#### Scenario: Link that stays in the repo
-- **WHEN** a result file is matched both directly and through a folder link that stays inside the repo
+#### Scenario: File matched twice
+- **WHEN** two patterns match the same result file
 - **THEN** it is deleted once and counted once
 
 #### Scenario: One bad match among good ones
 - **WHEN** some matches are JUnit result files and another one is refused, in any order
 - **THEN** no file is deleted
 
-#### Scenario: File that cannot be read
-- **WHEN** a matching regular file cannot be opened
-- **THEN** nothing is deleted, the command does not run, and the gate names the file and exits 1
+#### Scenario: Match that cannot be checked
+- **WHEN** a matching file cannot be opened, or a match is a link that leads to nothing
+- **THEN** nothing is deleted, the command does not run, and the gate names the match and exits 1
 
 #### Scenario: File that cannot be deleted
 - **WHEN** the system refuses to delete a result file
