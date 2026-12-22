@@ -1,0 +1,61 @@
+# Runs this repo's own source. The four gates that decide a merge run the pinned release instead:
+# see pipeline-gates.yml.
+# Actions are pinned to commit SHAs; Dependabot (.github/dependabot.yml) keeps them current.
+name: self-test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  unit-tests:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install ".[test]" # pytest, pinned in pyproject.toml
+      - run: python -m pytest
+
+  # Never a required check. A failure here next to green release gates means the two disagree.
+  advisory:
+    name: PR gates (advisory, never blocks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # rtm reads Refs: lines from full history
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install ".[test]" # pytest, pinned in pyproject.toml
+      # Not `gate: all`, which stops at the first failure.
+      - uses: ./
+        with:
+          gate: lint
+      - uses: ./
+        if: always()
+        with:
+          gate: test
+      - uses: ./
+        if: always()
+        with:
+          gate: rtm
+          require-commits: ${{ github.event_name == 'pull_request' }}
+      - uses: ./
+        if: always()
+        with:
+          gate: mermaid

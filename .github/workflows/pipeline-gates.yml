@@ -21,10 +21,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - uses: wtlinnertz/pipeline-gates@3172870907f9bad42b697612709cb630a146bc6a # v2.0.2
+      - uses: wtlinnertz/pipeline-gates@60598bc7533da3bdb6d91c5792456e79692c9330 # v2.0.3
         with:
           gate: lint
 
@@ -34,16 +36,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0 # rtm reads Refs: lines from full history
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      # Add your project's runtime setup and dependency install here (Phase 5),
-      # e.g. pip install -r requirements.txt, or setup-node + npm ci.
-      - uses: wtlinnertz/pipeline-gates@3172870907f9bad42b697612709cb630a146bc6a # v2.0.2
+      - run: pip install ".[test]" # pytest, pinned in pyproject.toml
+      - uses: wtlinnertz/pipeline-gates@60598bc7533da3bdb6d91c5792456e79692c9330 # v2.0.3
         with:
           gate: test
-      - uses: wtlinnertz/pipeline-gates@3172870907f9bad42b697612709cb630a146bc6a # v2.0.2
+      - uses: wtlinnertz/pipeline-gates@60598bc7533da3bdb6d91c5792456e79692c9330 # v2.0.3
         with:
           gate: rtm
           require-commits: ${{ github.event_name == 'pull_request' }}
@@ -59,6 +61,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
@@ -67,7 +71,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - uses: wtlinnertz/pipeline-gates@3172870907f9bad42b697612709cb630a146bc6a # v2.0.2
+      - uses: wtlinnertz/pipeline-gates@60598bc7533da3bdb6d91c5792456e79692c9330 # v2.0.3
         with:
           gate: mermaid
 
@@ -77,6 +81,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0 # scan every commit, not just the latest
       # Add your org's approved scanners below as more blocking steps (runbook 0b step 10).
       - name: Secrets (gitleaks, checksum-verified)
