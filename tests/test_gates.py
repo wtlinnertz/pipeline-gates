@@ -1,6 +1,6 @@
 """Tests for pipeline-gates. Synthetic data only.
 
-Run from central/pipeline-gates:  python -m unittest discover -s tests -v
+Run: python -m pytest
 """
 
 import io

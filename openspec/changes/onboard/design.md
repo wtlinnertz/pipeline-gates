@@ -23,7 +23,7 @@ adding tests (step 8) in this round.
 
 ## Code and README disagreements
 
-Each decision below is a recommendation for the owner. None is applied yet.
+The owner approved all nine rows on 2026-12-21, and they are applied.
 
 | # | README says | What the code does | Recommended decision |
 | --- | --- | --- | --- |

@@ -4,12 +4,13 @@ For every agent and every tool that works in this repository. People follow the 
 
 ## Commands
 
-- Install: `npm ci` (mermaid-cli, for the diagram gate)
+- Install: `python -m pip install ".[test]"` (pytest, for the tests). The mermaid gate also needs Node.js and
+  mermaid-cli, but only once a file in `docs/designs/` has a diagram. This repo has none, so nothing to install.
 - Build: none yet. Write the project's build command here in Phase 5.
 - Tests: `python -P -m pipeline_gates test` (runs `[tests] command` in `tools/gates.toml`)
 - Every gate a pull request runs, except the security scans: `python -P -m pipeline_gates all --require-commits`
 
-Run the last one before you open a pull request, with your work committed. Until Phase 4 the spec gates print `SKIPPED`.
+Run the last one before you open a pull request, with your work committed.
 
 Run the gates with Python, never a `pipeline-gates` or `uvx` launcher: Windows Smart App Control blocks
 the launchers uv generates. This project has no `central/` folder, so `PYTHONPATH` points at the kit
