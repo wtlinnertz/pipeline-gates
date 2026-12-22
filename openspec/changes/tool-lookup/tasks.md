@@ -27,7 +27,7 @@
 - [x] 2.4 Use `find_program` for git in `read_git_log` and for Node in `check`, with the messages in `design.md`, and remove `find_node`. Verify the whole suite passes, and that `git grep -nE "shutil|find_node" -- src` finds nothing.
 - [x] 2.5 Add REQ-SEC-508 tests. On every platform: the environment given to `subprocess.run` has `NoDefaultCurrentDirectoryInExePath` and every other variable of the gate's, and `os.environ` is unchanged. Windows only: with a real run and a stand-in renderer that starts a program by name through a shell, a `.cmd` file of that name in the repo root is not started. Verify they pass after 2.6.
 - [x] 2.6 Give the renderer's `subprocess.run` a copy of the environment with the variable set, as `design.md` decides. Verify the tests of 2.5 pass.
-- [x] 2.7 Change the Dependencies item in `README.md` to say that git and Node must be in a PATH folder outside the project. Verify by reading it against REQ-SEC-507.
+- [x] 2.7 Change the Dependencies item in `README.md` to say that git and Node must be in a PATH folder outside the repo. Verify by reading it against REQ-SEC-507.
 
 ## 3. Real check on the owner's Windows laptop
 
@@ -41,7 +41,7 @@ In PowerShell, in a new throwaway git repo outside this one. Use `python -P -m p
 
 ## 4. All gates
 
-- [ ] 4.1 Run `python -P -m pipeline_gates lint --roots openspec/changes/tool-lookup/specs`, then `python -P -m pipeline_gates all --require-commits` as `AGENTS.md` says, with the work committed. Verify both exit 0.
+- [x] 4.1 Run `python -P -m pipeline_gates lint --roots openspec/changes/tool-lookup/specs`, then `python -P -m pipeline_gates all --require-commits` as `AGENTS.md` says, with the work committed. Verify both exit 0.
 
 ## Workflow follow-up
 

@@ -12,8 +12,8 @@
 - `rtm` uses it for git and `mermaid` uses it for Node.
 - If git is not found, `rtm` fails and says how to fix it. The Node message now also says where the gate
   looks.
-- **BREAKING** for a project whose only git or Node is installed inside the repo, such as in `.venv`: that
-  copy is skipped. Install the program outside the repo.
+- **BREAKING**: git and Node must be installed outside the repo. A copy inside it, such as in `.venv`,
+  does not count.
 - On Windows only `git.exe` and `node.exe` count.
 - `mermaid` starts its renderer with `NoDefaultCurrentDirectoryInExePath` set, so that on Windows a program
   the renderer starts by name is not taken from the current folder.

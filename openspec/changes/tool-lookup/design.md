@@ -40,7 +40,8 @@ run on Python 3.11 or later, on Windows, Linux and macOS, with the standard libr
 - **At most 40 links are followed for one path.** A link loop therefore counts as not found; it cannot hang
   or crash the gate.
 - **A candidate that cannot be checked is skipped.** An `OSError` or `ValueError` from any check moves on to
-  the next entry. The one exception is the `EINVAL` that `os.readlink` gives for a path that is not a link.
+  the next entry. The exception is a path that is not a link, for which `os.readlink` gives `EINVAL`, or on Windows a
+  `ValueError` for another kind of reparse point. The walk goes on past it.
   `Path.resolve(strict=True)` is not used, because before Python 3.13 it raises `RuntimeError` for a loop.
 - **The repo is the nearest folder that holds `.git`** (a folder, or a file in a worktree or submodule),
   from the current folder up, after its links are resolved, or the current folder if none does. A submodule
@@ -85,5 +86,5 @@ run on Python 3.11 or later, on Windows, Linux and macOS, with the standard libr
 
 ## Migration Plan
 
-Callers pin a commit SHA, so nothing changes for them until they take a release that includes this. To roll
-back, a caller pins the earlier SHA again.
+Callers pin a commit SHA. The rule applies from the release that includes this change. To roll back, a
+caller pins the earlier SHA again.

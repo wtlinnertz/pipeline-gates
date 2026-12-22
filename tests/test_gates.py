@@ -229,6 +229,37 @@ class Lookup(Base):
         with mock.patch.object(programs.os.path, "realpath", fail_for_one):
             self.assertEqual(self.find(self.outside / "other", self.real.parent), str(self.real))
 
+    def test_REQ_SEC_507_a_program_whose_resolved_path_is_in_the_repo_is_skipped(self):
+        program(self.outside / "other", GIT)
+        inside = str(program(self.tmp / "bin", GIT))
+        outside = str(self.outside / "other" / GIT)
+        realpath = os.path.realpath
+
+        def into_the_repo(path, **kwargs):  # as for a Windows subst drive, which is not a readable link
+            return inside if str(path) == outside else realpath(path, **kwargs)
+
+        with mock.patch.object(programs.os.path, "realpath", into_the_repo):
+            self.assert_skipped(self.outside / "other")
+
+    def test_REQ_SEC_507_the_current_folder_is_resolved_before_the_repo_is_looked_for(self):
+        (self.tmp / ".git").mkdir()
+        (self.tmp / "sub").mkdir()
+        self.link(self.outside / "cwdlink", self.tmp / "sub")
+        with mock.patch.object(programs.os, "getcwd", return_value=str(self.outside / "cwdlink")):
+            self.assertEqual(programs._repo_root(), Path(os.path.realpath(self.tmp)))
+
+    def test_REQ_SEC_507_a_folder_windows_cannot_read_as_a_link_does_not_hide_a_program(self):
+        folder = str(self.real.parent)
+        readlink = os.readlink
+
+        def not_a_link(path):  # what Windows raises for a reparse point of another kind
+            if str(path) == folder:
+                raise ValueError("not a symbolic link")
+            return readlink(path)
+
+        with mock.patch.object(programs.os, "readlink", not_a_link):
+            self.assertEqual(self.find(folder), str(self.real))
+
     def test_REQ_SEC_507_a_folder_or_a_file_that_cannot_run_is_skipped(self):
         (self.outside / "isdir" / GIT).mkdir(parents=True)
         self.assert_skipped(self.outside / "isdir")
@@ -590,6 +621,9 @@ class Mermaid(Base):
         self.doc("a.md")
         with mock.patch.dict(os.environ), mock.patch.object(mermaid, "find_program", return_value=sys.executable):
             os.environ.pop("NoDefaultCurrentDirectoryInExePath", None)  # some shells set it
+            # Without the gate, the name does start the file, so its absence below means something.
+            subprocess.run("zzprobe", shell=True, cwd=self.tmp, check=True)
+            (self.tmp / "started.txt").unlink()
             code, _, err = self.gates("mermaid")
         self.assertEqual((code, err), (0, ""))
         self.assertTrue((self.tmp / "ran.txt").exists())

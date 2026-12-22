@@ -51,8 +51,9 @@ def _avoids(path: str, repo: Path) -> bool:
         step = here.parent if part == ".." else here / part
         try:
             target = Path(os.readlink(step))
-        except OSError as e:
-            if e.errno != errno.EINVAL:  # EINVAL: not a link
+        except (OSError, ValueError) as e:
+            # Not a link: EINVAL, or on Windows a ValueError for another kind of reparse point.
+            if isinstance(e, OSError) and e.errno != errno.EINVAL:
                 raise
             here = step
             continue

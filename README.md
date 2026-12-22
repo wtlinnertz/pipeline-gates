@@ -21,7 +21,7 @@ Dependabot offers the new SHA to every project.
   `--roots <folder> ...` replaces the spec roots, for example with one OpenSpec change's specs.
 - **Dependencies:** no Python packages, only the standard library. `rtm` runs `git`, and
   `mermaid` runs Node with the mermaid-cli in the project's own `node_modules`. `git` and Node
-  must be in a PATH folder outside the project; on Windows, as `git.exe` and `node.exe`.
+  must be in a PATH folder outside the repo; on Windows, as `git.exe` and `node.exe`.
 - **Tests:** `python -m pip install ".[test]"`, then `python -m pytest`.
 
 Coverage is read from JUnit XML test results, not from text in test files. A requirement
