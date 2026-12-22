@@ -3,20 +3,27 @@
 Run: python -m pytest
 """
 
+import glob
 import io
 import json
 import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import textwrap
 import unittest
+import xml.etree.ElementTree as ET
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
+
+# Git sets these for its hooks. A test's own git must not follow them into the repo that runs the tests.
+for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
+    os.environ.pop(name, None)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -77,15 +84,33 @@ class Base(unittest.TestCase):
         reqs, bad = parse_file(write(self.tmp, "spec.md", text))
         return lint(reqs, bad)
 
-    def gates(self, *argv: str) -> tuple[int, str, str]:
-        """Run the command line in the temp folder: (exit status, stdout, stderr)."""
+    def gates(self, *argv: str, where: Path | None = None) -> tuple[int, str, str]:
+        """Run the command line in the temp folder, or in `where`: (exit status, stdout, stderr)."""
         out, err = io.StringIO(), io.StringIO()
-        with cwd(self.tmp), redirect_stdout(out), redirect_stderr(err):
+        with cwd(where or self.tmp), redirect_stdout(out), redirect_stderr(err):
             try:
                 code = cli.main(list(argv))
             except SystemExit as e:  # argparse: --version and usage errors
                 code = e.code
         return code, out.getvalue(), err.getvalue()
+
+    def link(self, at: Path, to: Path) -> None:
+        """A folder link: a symlink, or on Windows a junction, which needs no special rights."""
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(to), str(at))
+            self.addCleanup(os.rmdir, at)
+        else:
+            os.symlink(to, at)
+            self.addCleanup(os.unlink, at)
+
+    def symlink(self, at: Path, to: Path) -> None:
+        at.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.symlink(to, at)
+        except OSError as e:
+            self.skipTest(f"no symlinks here: {e}")
+        self.addCleanup(os.unlink, at)
 
 
 def program(folder: Path, name: str) -> Path:
@@ -107,24 +132,6 @@ class Lookup(Base):
         self.outside = Path(tempfile.mkdtemp())
         self.real = program(self.outside / "real", GIT)
         (self.outside / "other").mkdir()
-
-    def link(self, at: Path, to: Path) -> None:
-        """A folder link: a symlink, or on Windows a junction, which needs no special rights."""
-        if os.name == "nt":
-            import _winapi
-            _winapi.CreateJunction(str(to), str(at))
-            self.addCleanup(os.rmdir, at)
-        else:
-            os.symlink(to, at)
-            self.addCleanup(os.unlink, at)
-
-    def symlink(self, at: Path, to: Path) -> None:
-        at.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            os.symlink(to, at)
-        except OSError as e:
-            self.skipTest(f"no symlinks here: {e}")
-        self.addCleanup(os.unlink, at)
 
     def find(self, *entries, where: Path | None = None) -> str | None:
         with mock.patch.dict(os.environ, {"PATH": os.pathsep.join(map(str, entries))}), cwd(where or self.tmp):
@@ -432,6 +439,384 @@ class Traceability(Base):
         write(self.tmp, "test-results/junit.xml",
               '<testsuite><testcase classname="Test_REQ_001" name="test_a"/></testsuite>')
         self.assertEqual(read_junit([str(self.tmp / "test-results/*.xml")])["REQ-001"].passed, ["Test_REQ_001::test_a"])
+
+
+class CleanStart(Base):
+    """The test gate's result files. Everything is under self.tmp: `repo` is the project, `out` is not."""
+
+    RESULT = junit([("test_REQ_001_a", "pass")])
+    REFUSED = "is a JUnit result file that is outside this repo or is reached through a link"
+
+    def setUp(self):
+        super().setUp()
+        self.fresh("0")
+
+    def fresh(self, name: str) -> None:
+        """A new repo and a new folder outside it, both under self.tmp/name."""
+        self.base = self.tmp / name
+        self.repo, self.out = self.base / "repo", self.base / "out"
+        (self.repo / ".git").mkdir(parents=True)
+        self.out.mkdir()
+        self.made: dict[Path, bytes] = {}
+
+    def file(self, path: Path, text: str = RESULT) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode())
+        self.made[path] = path.read_bytes()
+        return path
+
+    def untouched(self) -> None:
+        self.assertEqual({p: p.read_bytes() if p.exists() else None for p in self.made}, self.made)
+
+    def run_test(self, *patterns: str, writes: str = "r/new.xml", text: str = RESULT, status: int = 0,
+                 where: Path | None = None) -> tuple[int, str, str]:
+        """The test gate. Its command records the XML it sees, then writes `writes`, then exits `status`."""
+        script = write(self.base, "cmd.py",
+                       "import glob, json, pathlib, sys\n"
+                       "pathlib.Path('ran.txt').write_text(json.dumps(glob.glob('**/*.xml', recursive=True)))\n"
+                       f"if {writes!r}:\n"
+                       f"    new = pathlib.Path({writes!r}); new.parent.mkdir(parents=True, exist_ok=True)\n"
+                       f"    new.write_text({text!r})\n"
+                       f"sys.exit({status})\n")
+        command = f'"{Path(sys.executable).as_posix()}" "{script.as_posix()}"'
+        config = write(self.base, "gates.toml",
+                       f"[tests]\ncommand = {json.dumps(command)}\njunit = {json.dumps(list(patterns or ['r/*.xml']))}\n")
+        where = where or self.repo
+        (where / "ran.txt").unlink(missing_ok=True)
+        return self.gates("test", "--config", str(config), where=where)
+
+    def ran(self, where: Path | None = None) -> bool:
+        return ((where or self.repo) / "ran.txt").exists()
+
+    def removed(self, count: int, done: tuple[int, str, str]) -> None:
+        code, out, err = done
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn(f"test: removed {count} old result file(s)\n", out)
+
+    # what is deleted
+
+    def test_REQ_556_result_files_are_gone_when_the_command_starts(self):
+        a = self.file(self.repo / "r/a.xml")  # root testsuites
+        b = self.file(self.repo / "r/b.xml", "<testsuite/>")
+        done = self.run_test()
+        self.removed(2, done)
+        self.assertEqual(json.loads((self.repo / "ran.txt").read_text()), [])
+        self.assertFalse(a.exists() or b.exists())
+        self.assertLess(done[1].index("removed 2"), done[1].index("test: running:"))
+
+    def test_REQ_556_nothing_to_remove(self):
+        self.removed(0, self.run_test())
+        self.assertTrue(self.ran())
+
+    def test_REQ_556_a_tracked_result_file_is_deleted(self):
+        a = self.file(self.repo / "r/a.xml")
+        git = ["git", "-C", str(self.repo), "-c", "user.name=T", "-c", "user.email=t@example.com"]
+        for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "a"]):
+            subprocess.run(git + args, check=True, capture_output=True)
+        self.removed(1, self.run_test())
+        self.assertFalse(a.exists())
+
+    def test_REQ_556_a_file_matched_twice_is_counted_once(self):
+        a = self.file(self.repo / "r/a.xml")
+        self.removed(1, self.run_test("r/*.xml", "r/a.*"))
+        self.assertFalse(a.exists())
+
+    def test_REQ_556_both_names_of_a_hard_link_are_deleted(self):
+        a = self.file(self.repo / "r/a.xml")
+        os.link(a, self.repo / "r/h.xml")
+        self.removed(2, self.run_test())
+        self.assertFalse(a.exists() or (self.repo / "r/h.xml").exists())
+
+    def test_REQ_556_the_repos_real_absolute_path_is_accepted(self):
+        a = self.file(self.repo / "r/a.xml")
+        self.removed(1, self.run_test(os.path.realpath(self.repo) + "/r/*.xml"))
+        self.assertFalse(a.exists())
+
+    def test_REQ_556_dot_dot_from_a_subfolder_to_another_folder_of_the_repo(self):
+        a = self.file(self.repo / "r/a.xml")
+        (self.repo / "app").mkdir()
+        self.removed(1, self.run_test("../r/*.xml", writes="../r/new.xml", where=self.repo / "app"))
+        self.assertFalse(a.exists())
+
+    def test_REQ_556_a_current_folder_entered_through_a_link_above_the_repo(self):
+        a = self.file(self.repo / "r/a.xml")
+        self.link(self.tmp / "alias", self.base)
+        self.removed(1, self.run_test(where=self.tmp / "alias" / "repo"))
+        self.assertFalse(a.exists())
+
+    # what is left alone
+
+    def left_alone(self, kept: Path) -> None:
+        """With `**/*.xml`: the real result file next to `kept` is deleted, the command runs, `kept` stays."""
+        real = self.file(self.repo / "r/real.xml")
+        del self.made[real]
+        self.removed(1, self.run_test("**/*.xml"))
+        self.assertTrue(self.ran())
+        self.assertFalse(real.exists())
+        self.untouched()
+
+    def test_REQ_556_other_matching_files_are_left_alone(self):
+        for name, text in (("another-root", "<project/>"),
+                           ("namespace", '<testsuite xmlns="urn:x"/>'),
+                           ("inside-another", "<report><testsuite/></report>"),
+                           ("empty", ""),
+                           ("broken-off", "<testsuite><testcase"),
+                           ("unknown-encoding", '<?xml version="1.0" encoding="nope"?><testsuite/>'),
+                           ("multi-byte", '<?xml version="1.0" encoding="shift_jis"?><testsuite/>')):
+            with self.subTest(name):
+                self.fresh(name)
+                self.left_alone(self.file(self.repo / "r/odd.xml", text))
+
+    def test_REQ_556_a_folder_that_matches_is_left_alone(self):
+        (self.repo / "r/a.xml").mkdir(parents=True)
+        self.left_alone(self.file(self.repo / "r/a.xml/notes.txt", "x"))
+
+    def test_REQ_556_ordinary_xml_behind_a_folder_link_that_leads_out_is_left_alone(self):
+        kept = self.file(self.out / "pkg/plain.xml", "<project/>")
+        (self.repo / "r").mkdir()
+        self.link(self.repo / "r/pkg", self.out / "pkg")
+        self.left_alone(kept)
+
+    def test_REQ_556_an_ordinary_xml_file_that_is_a_link_is_left_alone(self):
+        kept = self.file(self.out / "plain.xml", "<project/>")
+        self.symlink(self.repo / "r/lnk.xml", kept)
+        self.left_alone(kept)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "no named pipes here")
+    def test_REQ_556_a_named_pipe_is_not_opened(self):
+        (self.repo / "r").mkdir()
+        os.mkfifo(self.repo / "r/p.xml")
+        self.left_alone(self.file(self.repo / "r/plain.xml", "<project/>"))
+        code, _, err = self.run_test(writes="")  # returns at all: opening the pipe would wait for a writer
+        self.assertEqual(code, 1, err)
+        self.assertIn("no JUnit result file matches", err)
+
+    # what stops the gate
+
+    def stopped(self, bad: str, *files: Path, words: str = REFUSED, where: Path | None = None) -> None:
+        """A good result sorts before and after the match of `bad`: nothing is deleted, nothing runs."""
+        where = where or self.repo
+        self.file(where / "-first/a.xml")
+        self.file(where / "zz-last/a.xml")
+        patterns = ["-first/*.xml", bad, "zz-last/*.xml"]
+        with cwd(where):
+            found = sorted(f for p in patterns for f in glob.glob(p, recursive=True))
+        self.assertEqual([f.startswith(("-first", "zz-last")) for f in found], [True, False, True], found)
+        code, _, err = self.run_test(*patterns, where=where)
+        self.assertEqual(code, 1, err)
+        self.assertIn(found[1], err)
+        self.assertIn(words, err)
+        self.assertFalse(self.ran(where))
+        self.untouched()
+
+    def test_REQ_556_a_result_file_that_is_a_link_stops_the_gate(self):
+        for name in ("to-inside", "to-outside"):
+            with self.subTest(name):
+                self.fresh(name)
+                target = self.file((self.repo / "keep" if name == "to-inside" else self.out) / "t.xml")
+                self.symlink(self.repo / "r/bad.xml", target)
+                self.stopped("r/*.xml", target)
+
+    def test_REQ_556_a_result_file_behind_a_folder_link_stops_the_gate(self):
+        for name in ("stays", "leads-out", "out-and-back", "up-and-back"):
+            with self.subTest(name):
+                self.fresh(name)
+                (self.repo / "r").mkdir()
+                (self.out / "d").mkdir()
+                if name == "stays":
+                    self.file(self.repo / "keep/t.xml")
+                    self.link(self.repo / "r/in", self.repo / "keep")
+                    bad = "r/in/*.xml"
+                elif name == "leads-out":
+                    self.file(self.out / "d/t.xml")
+                    self.link(self.repo / "r/away", self.out / "d")
+                    bad = "r/away/*.xml"
+                elif name == "out-and-back":
+                    self.file(self.repo / "keep/t.xml")
+                    self.link(self.repo / "r/away", self.out / "d")
+                    self.link(self.out / "d/ret", self.repo / "keep")
+                    bad = "r/away/ret/*.xml"
+                else:
+                    self.file(self.repo / "keep/t.xml")
+                    self.link(self.repo / "r/up", self.base)
+                    bad = "r/up/repo/keep/*.xml"
+                self.stopped(bad)
+
+    def test_REQ_556_a_result_file_outside_the_repo_stops_the_gate(self):
+        for name in ("dot-dot", "absolute"):
+            with self.subTest(name):
+                self.fresh(name)
+                self.file(self.out / "t.xml")
+                self.stopped("../out/*.xml" if name == "dot-dot" else os.path.realpath(self.out) + "/*.xml")
+
+    def test_REQ_556_a_link_to_nothing_stops_the_gate(self):
+        (self.repo / "r").mkdir()
+        (self.out / "gone").mkdir()  # a junction needs its target to exist when it is made
+        self.link(self.repo / "r/bad.xml", self.out / "gone")
+        (self.out / "gone").rmdir()
+        self.stopped("r/*.xml", words="could not be checked")
+
+    def test_REQ_556_a_file_that_cannot_be_opened_stops_the_gate(self):
+        self.file(self.repo / "r/locked.xml")
+        real = ET.parse
+
+        def parse(source, *args):
+            if str(source).endswith("locked.xml"):
+                raise PermissionError(13, "Permission denied")
+            return real(source, *args)
+
+        with mock.patch.object(ET, "parse", parse):
+            self.stopped("r/*.xml", words="could not be checked")
+
+    @unittest.skipUnless(os.name == "nt", "only Windows applies .. to the folder as it was entered")
+    def test_REQ_556_dot_dot_from_a_folder_entered_through_a_junction_stops_the_gate(self):
+        (self.repo / "sub").mkdir()
+        self.file(self.repo / "test-results/x.xml")
+        self.file(self.out / "test-results/x.xml")
+        self.link(self.out / "app", self.repo / "sub")
+        self.stopped("../test-results/*.xml", where=self.out / "app")
+
+    @unittest.skipUnless(os.name == "nt", "Windows only: a folder where letter case counts")
+    def test_REQ_556_a_folder_beside_the_repo_that_differs_only_in_case_is_outside(self):
+        self.base = self.tmp / "case"
+        self.base.mkdir()
+        done = subprocess.run(["fsutil", "file", "setCaseSensitiveInfo", str(self.base), "enable"], capture_output=True)
+        if done.returncode != 0:
+            self.skipTest("this folder cannot be made case sensitive")
+        self.repo = self.base / "repo"
+        (self.repo / ".git").mkdir(parents=True)
+        self.file(self.base / "Repo/r/t.xml")
+        self.stopped(os.path.realpath(self.base) + "/Repo/r/*.xml")
+
+    @unittest.skipIf(os.name == "nt", "Windows applies .. to the text, so the link is never entered")
+    def test_REQ_556_dot_dot_after_a_link_stops_the_gate(self):
+        self.file(self.repo / "r/keep/t.xml")
+        (self.repo / "r/sub").mkdir()
+        self.link(self.repo / "r/in", self.repo / "r/sub")
+        self.stopped("r/in/../keep/*.xml")
+
+    def test_REQ_556_dot_dot_after_a_real_folder_is_accepted(self):
+        a = self.file(self.repo / "r/keep/t.xml")
+        (self.repo / "r/sub").mkdir()
+        self.removed(1, self.run_test("r/sub/../keep/*.xml", writes="r/keep/new.xml"))
+        self.assertFalse(a.exists())
+
+    def test_REQ_556_an_absolute_pattern_through_a_link_stops_the_gate(self):
+        self.file(self.repo / "r/t.xml")
+        self.link(self.tmp / "alias", self.base)
+        self.stopped(os.path.realpath(self.tmp) + "/alias/repo/r/*.xml")
+
+    def test_REQ_556_without_git_only_the_current_folder_is_inside(self):
+        (self.repo / ".git").rmdir()
+        self.assertFalse([p for p in Path(os.path.realpath(self.repo)).parents if (p / ".git").exists()])
+        self.file(self.out / "t.xml")
+        self.stopped("../out/*.xml")
+
+    def test_REQ_556_a_repo_inside_the_repo_counts_as_inside(self):
+        (self.repo / "nested/.git").mkdir(parents=True)
+        a = self.file(self.repo / "nested/r/a.xml")
+        self.removed(1, self.run_test("nested/r/*.xml", writes="nested/r/new.xml"))
+        self.assertFalse(a.exists())
+
+    @unittest.skipUnless(os.name == "nt", "Windows ignores letter case")
+    def test_REQ_556_a_pattern_in_another_letter_case_is_accepted(self):
+        a = self.file(self.repo / "r/a.xml")
+        self.removed(1, self.run_test("R/*.xml"))
+        self.assertFalse(a.exists())
+
+    def test_REQ_557_a_written_file_that_cannot_be_read_fails(self):
+        real = ET.parse
+
+        def parse(source, *args):
+            if str(source).endswith("new.xml"):
+                raise PermissionError(13, "Permission denied", str(source))
+            return real(source, *args)
+
+        with mock.patch.object(ET, "parse", parse):
+            code, _, err = self.run_test()
+        self.assertEqual(code, 1, err)
+        self.assertIn("new.xml", err)
+
+    # deletion that fails
+
+    def three(self) -> list[Path]:
+        return [self.file(self.repo / f"r/{n}.xml") for n in "abc"]
+
+    def remove_b_raises(self, error: OSError):
+        real = os.remove
+
+        def remove(path, **kwargs):
+            if str(path).endswith("b.xml"):
+                raise error
+            real(path, **kwargs)
+
+        return mock.patch.object(os, "remove", remove)
+
+    def b_is_named_and_the_gate_stops(self, done: tuple[int, str, str], a: Path, b: Path, c: Path) -> None:
+        code, _, err = done
+        self.assertEqual(code, 1, err)
+        self.assertIn("b.xml could not be deleted", err)
+        self.assertIn("1 old result file(s) were already deleted", err)
+        self.assertEqual([a.exists(), b.exists(), c.exists(), self.ran()], [False, True, True, False])
+
+    def test_REQ_556_a_file_that_cannot_be_deleted_is_named(self):
+        a, b, c = self.three()
+        with self.remove_b_raises(PermissionError(13, "Permission denied")):
+            done = self.run_test()
+        self.b_is_named_and_the_gate_stops(done, a, b, c)
+
+    @unittest.skipUnless(os.name == "nt", "a read-only file can be deleted elsewhere")
+    def test_REQ_556_a_read_only_file_is_not_deleted(self):
+        a, b, c = self.three()
+        b.chmod(stat.S_IREAD)
+        self.addCleanup(b.chmod, stat.S_IWRITE)
+        self.b_is_named_and_the_gate_stops(self.run_test(), a, b, c)
+
+    def test_REQ_556_a_file_already_gone_is_not_counted(self):
+        self.three()
+        with self.remove_b_raises(FileNotFoundError(2, "gone")):
+            done = self.run_test()
+        self.removed(2, done)
+        self.assertTrue(self.ran())
+
+    def test_REQ_556_without_a_command_nothing_is_deleted(self):
+        self.file(self.repo / "r/a.xml")
+        for roots, want in (('[]', 0), ('["specs"]', 1)):
+            with self.subTest(roots=roots):
+                config = write(self.base, "gates.toml", f'[specs]\nroots = {roots}\n[tests]\njunit = ["r/*.xml"]\n')
+                self.assertEqual(self.gates("test", "--config", str(config), where=self.repo)[0], want)
+                self.untouched()
+
+
+    # the command must write a result
+
+    def test_REQ_557_a_command_that_writes_no_result_fails(self):
+        for name, writes, text in (("nothing", "", ""),
+                                   ("another-root", "r/new.xml", "<project/>"),
+                                   ("broken-off", "r/new.xml", "<testsuite><testcase")):
+            with self.subTest(name):
+                self.fresh(name)
+                code, _, err = self.run_test("r/*.xml", "other/*.xml", writes=writes, text=text)
+                self.assertEqual(code, 1, err)
+                for words in ("no JUnit result file matches", "r/*.xml", "other/*.xml", "[tests] junit"):
+                    self.assertIn(words, err)
+                self.assertTrue(self.ran())
+
+    def test_REQ_557_a_command_that_writes_a_result_passes(self):
+        self.assertEqual(self.run_test()[0], 0)
+
+    def test_REQ_557_an_old_result_does_not_count(self):
+        self.file(self.repo / "r/a.xml")
+        code, _, err = self.run_test(writes="")
+        self.assertEqual(code, 1, err)
+        self.assertIn("no JUnit result file matches", err)
+
+    def test_REQ_515_a_failing_command_keeps_its_status(self):
+        for writes in ("", "r/new.xml"):
+            with self.subTest(writes=writes):
+                code, _, err = self.run_test(writes=writes, status=3)
+                self.assertEqual(code, 3, err)
+                self.assertNotIn("JUnit", err)
 
 
 class Mermaid(Base):
@@ -796,6 +1181,26 @@ class Cli(Base):
                           ("build/x/y/junit.xml", "test_REQ_003_c")):
             write(self.tmp, rel, junit([(name, "pass")]))
         self.assertEqual(self.gates("rtm")[0], 0, self.matrix())
+
+    def test_REQ_520_both_junit_roots_count(self):
+        self.spec("- REQ-001: THE system SHALL do A.\n")
+        case = '<testcase name="test_REQ_001_a"/>'
+        for root, text in (("testsuite", f"<testsuite>{case}</testsuite>"),
+                           ("testsuites", f"<testsuites><testsuite>{case}</testsuite></testsuites>")):
+            with self.subTest(root=root):
+                write(self.tmp, "test-results/junit.xml", text)
+                self.assertEqual(self.gates("rtm")[0], 0, self.matrix())
+
+    def test_REQ_520_another_root_does_not_count(self):
+        self.spec("- REQ-001: THE system SHALL do A.\n- REQ-002: THE system SHALL do B.\n")
+        write(self.tmp, "test-results/b.xml", junit([("test_REQ_002_b", "pass")]))
+        case = '<testcase name="test_REQ_001_a"/>'
+        for text in (f"<report>{case}</report>", f"<report><testsuite>{case}</testsuite></report>"):
+            with self.subTest(text=text):
+                write(self.tmp, "test-results/report.xml", text)
+                code = self.gates("rtm")[0]
+                row = next(line for line in self.matrix().splitlines() if line.startswith("| REQ-001 "))
+                self.assertEqual((code, row.split("|")[-2].strip()), (1, "NO TEST"))
 
     def test_REQ_522_truncated_result_file_is_named(self):
         self.spec("- REQ-001: THE system SHALL do A.\n")
