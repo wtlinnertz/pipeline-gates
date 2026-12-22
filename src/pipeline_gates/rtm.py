@@ -14,6 +14,7 @@ import xml.etree.ElementTree as ET
 from collections import defaultdict
 from dataclasses import dataclass, field
 
+from .programs import find_program
 from .reqs import ID_RE, Requirement, normalize_id
 
 _REC, _FLD = "\x1e", "\x1f"
@@ -89,8 +90,12 @@ def parse_git_log(log: str) -> dict[str, list[str]]:
 
 
 def read_git_log(repo: str = ".") -> str:
+    git = find_program("git")
+    if not git:
+        raise RuntimeError("git not found in a PATH folder outside this repo. "
+                           "Install Git, and check that its folder is on PATH.")
     result = subprocess.run(
-        ["git", "-C", repo, "log", f"--format=%H{_FLD}%B{_REC}"], capture_output=True, text=True
+        [git, "-C", repo, "log", f"--format=%H{_FLD}%B{_REC}"], capture_output=True, text=True
     )
     if result.returncode != 0:
         raise RuntimeError(f"git log failed in '{repo}': {result.stderr.strip()}")

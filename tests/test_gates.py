@@ -20,7 +20,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from pipeline_gates import __version__, cli, mermaid  # noqa: E402
+from pipeline_gates import __version__, cli, mermaid, programs  # noqa: E402
 from pipeline_gates.config import load_config  # noqa: E402
 from pipeline_gates.lint import lint  # noqa: E402
 from pipeline_gates.reqs import load, parse_file  # noqa: E402
@@ -86,6 +86,166 @@ class Base(unittest.TestCase):
             except SystemExit as e:  # argparse: --version and usage errors
                 code = e.code
         return code, out.getvalue(), err.getvalue()
+
+
+def program(folder: Path, name: str) -> Path:
+    """An executable file standing in for a program."""
+    path = write(folder, name, "")
+    path.chmod(0o755)
+    return path
+
+
+GIT = "git.exe" if os.name == "nt" else "git"
+NODE = "node.exe" if os.name == "nt" else "node"
+
+
+class Lookup(Base):
+    """find_program. self.tmp is the repo and the current folder; `outside` is not part of it."""
+
+    def setUp(self):
+        super().setUp()
+        self.outside = Path(tempfile.mkdtemp())
+        self.real = program(self.outside / "real", GIT)
+        (self.outside / "other").mkdir()
+
+    def link(self, at: Path, to: Path) -> None:
+        """A folder link: a symlink, or on Windows a junction, which needs no special rights."""
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(to), str(at))
+            self.addCleanup(os.rmdir, at)
+        else:
+            os.symlink(to, at)
+            self.addCleanup(os.unlink, at)
+
+    def symlink(self, at: Path, to: Path) -> None:
+        at.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.symlink(to, at)
+        except OSError as e:
+            self.skipTest(f"no symlinks here: {e}")
+        self.addCleanup(os.unlink, at)
+
+    def find(self, *entries, where: Path | None = None) -> str | None:
+        with mock.patch.dict(os.environ, {"PATH": os.pathsep.join(map(str, entries))}), cwd(where or self.tmp):
+            return programs.find_program("git")
+
+    def assert_skipped(self, *entries, where: Path | None = None):
+        self.assertEqual(self.find(*entries, self.real.parent, where=where), str(self.real))
+        self.assertIsNone(self.find(*entries, where=where))
+
+    def test_REQ_SEC_507_a_program_in_the_repo_root_is_not_found(self):
+        program(self.tmp, GIT)
+        for value in ("1", None):
+            with self.subTest(variable=value), mock.patch.dict(os.environ):
+                os.environ.pop("NoDefaultCurrentDirectoryInExePath", None)
+                if value:
+                    os.environ["NoDefaultCurrentDirectoryInExePath"] = value
+                self.assert_skipped()
+
+    def test_REQ_SEC_507_empty_dot_and_repo_root_entries_are_skipped(self):
+        program(self.tmp, GIT)
+        for entry in ("", ".", self.tmp):
+            with self.subTest(entry=entry):
+                self.assert_skipped(entry)
+
+    def test_REQ_SEC_507_a_repo_subfolder_is_skipped_however_it_is_written(self):
+        program(self.tmp / "bin", GIT)
+        dotted = self.outside / "other" / ".." / ".." / self.tmp.name / "bin"
+        for entry in ("bin", self.tmp / "bin", dotted):
+            with self.subTest(entry=entry):
+                self.assert_skipped(entry)
+
+    def test_REQ_SEC_507_a_relative_entry_that_leads_outside_is_skipped(self):
+        program(self.outside / "other", GIT)
+        self.assert_skipped(os.path.relpath(self.outside / "other", self.tmp))
+
+    def test_REQ_SEC_507_a_folder_linked_into_the_repo_is_skipped(self):
+        program(self.tmp / "bin", GIT)
+        self.link(self.outside / "into", self.tmp / "bin")
+        self.assert_skipped(self.outside / "into")
+
+    def test_REQ_SEC_507_a_link_in_the_repo_is_skipped_even_if_it_leads_out(self):
+        program(self.outside / "other", GIT)
+        self.link(self.tmp / "out", self.outside / "other")
+        self.link(self.outside / "chain", self.tmp / "out")
+        for entry in (self.tmp / "out", self.outside / "chain"):
+            with self.subTest(entry=entry):
+                self.assert_skipped(entry)
+
+    def test_REQ_SEC_507_the_whole_repo_counts_from_a_subfolder(self):
+        program(self.tmp / "bin", GIT)
+        (self.tmp / "sub").mkdir()
+        self.link(self.outside / "cwdlink", self.tmp / "sub")
+        for marker in ("folder", "file"):
+            dot_git = self.tmp / ".git"
+            dot_git.mkdir() if marker == "folder" else dot_git.write_text("gitdir: x")
+            for where in (self.tmp / "sub", self.outside / "cwdlink"):
+                with self.subTest(marker=marker, where=where.name):
+                    self.assert_skipped(self.tmp / "bin", where=where)
+            dot_git.rmdir() if marker == "folder" else dot_git.unlink()
+
+    def test_REQ_SEC_507_a_program_link_into_the_repo_is_skipped(self):
+        program(self.tmp / "t", "tool")
+        program(self.outside / "other", "tool")
+        self.symlink(self.outside / "plink" / GIT, self.tmp / "t" / "tool")
+        self.symlink(self.tmp / "l" / GIT, self.outside / "other" / "tool")
+        self.symlink(self.outside / "plink2" / GIT, self.tmp / "l" / GIT)
+        self.link(self.outside / "tools", self.tmp / "l")
+        for entry in ("plink", "plink2", "tools"):
+            with self.subTest(entry=entry):
+                self.assert_skipped(self.outside / entry)
+
+    def test_REQ_SEC_507_a_program_link_outside_the_repo_is_returned_as_written(self):
+        self.symlink(self.outside / "good" / GIT, self.real)
+        self.assertEqual(self.find(self.outside / "good"), str(self.outside / "good" / GIT))
+
+    def test_REQ_SEC_507_a_link_loop_counts_as_not_found(self):
+        a, b = self.outside / "a", self.outside / "b"
+        if os.name == "nt":  # a junction needs its target to exist when it is made
+            a.mkdir()
+            self.link(b, a)
+            a.rmdir()
+            self.link(a, b)
+        else:
+            self.link(a, b)
+            self.link(b, a)
+        self.assert_skipped(a)
+        isfile, access = os.path.isfile, os.access
+        looped = str(a / GIT)
+        with mock.patch.object(programs.os.path, "isfile", lambda p: p == looped or isfile(p)), \
+                mock.patch.object(programs.os, "access", lambda p, m: p == looped or access(p, m)):
+            self.assert_skipped(a)
+
+    def test_REQ_SEC_507_a_candidate_that_cannot_be_resolved_is_skipped(self):
+        broken = str(program(self.outside / "other", GIT))
+        realpath = os.path.realpath
+
+        def fail_for_one(path, **kwargs):
+            if str(path) == broken:
+                raise OSError("cannot resolve")
+            return realpath(path, **kwargs)
+
+        with mock.patch.object(programs.os.path, "realpath", fail_for_one):
+            self.assertEqual(self.find(self.outside / "other", self.real.parent), str(self.real))
+
+    def test_REQ_SEC_507_a_folder_or_a_file_that_cannot_run_is_skipped(self):
+        (self.outside / "isdir" / GIT).mkdir(parents=True)
+        self.assert_skipped(self.outside / "isdir")
+        if os.name != "nt":
+            write(self.outside / "noexec", GIT, "").chmod(0o644)
+            self.assert_skipped(self.outside / "noexec")
+
+    @unittest.skipUnless(os.name == "nt", "Windows file names")
+    def test_REQ_SEC_507_only_an_exe_counts_on_windows(self):
+        for name in ("git.cmd", "git.bat", "git.exe.cmd", "git"):
+            with self.subTest(name):
+                self.assert_skipped(program(self.outside / f"only-{name}", name).parent)
+
+    @unittest.skipUnless(os.name == "nt", "Windows drives")
+    def test_REQ_SEC_507_an_entry_without_a_drive_is_skipped(self):
+        program(self.outside / "other", GIT)
+        self.assert_skipped(str(self.outside / "other")[2:])
 
 
 class ParsingAndLint(Base):
@@ -287,7 +447,7 @@ class Mermaid(Base):
         for i in range(len(codes)):
             self.doc(f"{i}.md")
         done = [subprocess.CompletedProcess([], c, "", f"Error: broken {i}" if c else "") for i, c in enumerate(codes)]
-        with mock.patch.dict(os.environ), mock.patch.object(mermaid.shutil, "which", return_value=node), \
+        with mock.patch.dict(os.environ), mock.patch.object(mermaid, "find_program", return_value=node), \
                 mock.patch.object(mermaid.subprocess, "run", side_effect=done) as run:
             os.environ.pop("CI", None)
             if ci:
@@ -349,7 +509,7 @@ class Mermaid(Base):
               "import json, sys\nwith open('args.jsonl', 'a') as f:\n    f.write(json.dumps(sys.argv[1:]) + '\\n')\n")
         for name in names:
             self.doc(name)
-        with mock.patch.object(mermaid.shutil, "which", return_value=sys.executable):
+        with mock.patch.object(mermaid, "find_program", return_value=sys.executable):
             code, _, err = self.gates("mermaid")
         self.assertEqual((code, err), (0, ""))
         calls = [json.loads(line) for line in (self.tmp / "args.jsonl").read_text().splitlines()]
@@ -361,14 +521,79 @@ class Mermaid(Base):
         write(self.tmp, "tools/gates.toml", "")
         self.install_cli()
         self.doc("a.md")
-        for launcher in ("node.cmd", "node.bat", "node.exe.cmd"):
+        outside = Path(tempfile.mkdtemp())
+        for launcher in ("node.cmd", "node.bat", "node.exe.cmd", "node.exe"):
             with self.subTest(launcher):
-                folder = write(self.tmp, f"path-{launcher}/{launcher}", "@exit /b 0\n").parent
+                folder = program(outside / f"path-{launcher}", launcher).parent
                 with mock.patch.dict(os.environ, {"PATH": str(folder)}), \
-                        mock.patch.object(mermaid.subprocess, "run") as run:
+                        mock.patch.object(mermaid.subprocess, "run",
+                                          return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
                     code, _, err = self.gates("mermaid")
-                self.assertEqual((code, run.call_count), (1, 0))
-                self.assertIn("mermaid: Node.js not found", err)
+                if launcher == "node.exe":
+                    self.assertEqual((code, run.call_count, err), (0, 1, ""))
+                else:
+                    self.assertEqual((code, run.call_count), (1, 0))
+                    self.assertIn("mermaid: Node.js not found", err)
+
+    def test_REQ_536_node_only_inside_the_repo_counts_as_not_found(self):
+        write(self.tmp, "tools/gates.toml", "")
+        self.install_cli()
+        self.doc("a.md")
+        folder = program(self.tmp / "bin", NODE).parent
+        with mock.patch.dict(os.environ, {"PATH": str(folder)}), \
+                mock.patch.object(mermaid.subprocess, "run") as run:
+            code, _, err = self.gates("mermaid")
+        self.assertEqual((code, run.call_count), (1, 0))
+        self.assertIn("mermaid: Node.js not found", err)
+
+    def test_REQ_SEC_507_mermaid_starts_the_node_outside_the_repo(self):
+        write(self.tmp, "tools/gates.toml", "")
+        self.install_cli()
+        self.doc("a.md")
+        program(self.tmp, NODE)
+        program(self.tmp / "bin", NODE)
+        real = program(Path(tempfile.mkdtemp()), NODE)
+        path = os.pathsep.join(["", str(self.tmp / "bin"), str(real.parent)])
+        with mock.patch.dict(os.environ, {"PATH": path}), \
+                mock.patch.object(mermaid.subprocess, "run",
+                                  return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
+            code, _, _ = self.gates("mermaid")
+        self.assertEqual((code, [c.args[0][0] for c in run.call_args_list]), (0, [str(real)]))
+
+    def test_REQ_SEC_508_renderer_gets_the_lookup_setting_and_the_rest_of_the_environment(self):
+        write(self.tmp, "tools/gates.toml", "")
+        self.install_cli()
+        self.doc("a.md")
+        name = "NoDefaultCurrentDirectoryInExePath"
+        key = name.upper() if os.name == "nt" else name  # os.environ upper-cases names on Windows
+        for preset in (None, "0"):
+            with self.subTest(preset=preset), mock.patch.dict(os.environ, {"PIPELINE_GATES_TEST": "kept"}), \
+                    mock.patch.object(mermaid, "find_program", return_value="node"), \
+                    mock.patch.object(mermaid.subprocess, "run",
+                                      return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
+                os.environ.pop(name, None)
+                if preset:
+                    os.environ[name] = preset
+                before = dict(os.environ)
+                self.assertEqual(self.gates("mermaid")[0], 0)
+                self.assertEqual(run.call_args.kwargs.get("env"), {**before, key: "1"})
+                self.assertEqual(dict(os.environ), before)
+
+    @unittest.skipUnless(os.name == "nt", "Windows looks in the current folder")
+    def test_REQ_SEC_508_a_program_the_renderer_starts_by_name_is_not_taken_from_the_repo_root(self):
+        write(self.tmp, "tools/gates.toml", "")
+        # Python stands in for Node; the package's script starts a program by name through a shell.
+        self.install_cli('{"bin": {"mmdc": "start.py"}}', None)
+        write(self.tmp, str(self.CLI / "start.py"),
+              "import pathlib, subprocess\nsubprocess.run('zzprobe', shell=True)\npathlib.Path('ran.txt').write_text('')\n")
+        write(self.tmp, "zzprobe.cmd", "@echo started> started.txt\n")
+        self.doc("a.md")
+        with mock.patch.dict(os.environ), mock.patch.object(mermaid, "find_program", return_value=sys.executable):
+            os.environ.pop("NoDefaultCurrentDirectoryInExePath", None)  # some shells set it
+            code, _, err = self.gates("mermaid")
+        self.assertEqual((code, err), (0, ""))
+        self.assertTrue((self.tmp / "ran.txt").exists())
+        self.assertFalse((self.tmp / "started.txt").exists())
 
     def test_REQ_537_browser_settings_file_for_ci_and_local(self):
         def settings(ci):
@@ -603,6 +828,35 @@ class Cli(Base):
             code, _, err = self.gates("rtm")
         self.assertEqual(code, 1)
         self.assertIn("not a git repository", err)
+
+    def test_REQ_555_missing_git_fails_and_says_how_to_fix_it(self):
+        self.spec("- REQ-001: THE system SHALL do A.\n")
+        self.results(("test_REQ_001_a", "pass"))
+        empty = tempfile.mkdtemp()
+        folder = program(self.tmp / "bin", GIT).parent
+        for case, path in (("no git", empty), ("no PATH", None), ("only in the repo", str(folder))):
+            with self.subTest(case), mock.patch.dict(os.environ), \
+                    mock.patch.object(subprocess, "run") as run:
+                os.environ.pop("PATH", None)
+                if path is not None:
+                    os.environ["PATH"] = path
+                code, _, err = self.gates("rtm")
+                self.assertEqual((code, run.call_count), (1, 0))
+                for words in ("git not found", "Install Git", "PATH"):
+                    self.assertIn(words, err)
+
+    def test_REQ_SEC_507_rtm_starts_the_git_outside_the_repo(self):
+        self.spec("- REQ-001: THE system SHALL do A.\n")
+        self.results(("test_REQ_001_a", "pass"))
+        program(self.tmp, GIT)
+        program(self.tmp / "bin", GIT)
+        real = program(Path(tempfile.mkdtemp()), GIT)
+        path = os.pathsep.join(["", str(self.tmp / "bin"), str(real.parent)])
+        with mock.patch.dict(os.environ, {"PATH": path}), \
+                mock.patch.object(subprocess, "run",
+                                  return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
+            code, _, _ = self.gates("rtm")
+        self.assertEqual((code, [c.args[0][0] for c in run.call_args_list]), (0, [str(real)]))
 
     def test_REQ_SEC_500_an_id_in_a_comment_is_not_coverage(self):
         self.spec("- REQ-001: THE system SHALL do A.\n")
