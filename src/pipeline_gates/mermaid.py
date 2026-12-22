@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+
+from .programs import find_program
 
 
 def design_docs(dirs: list[str]) -> list[Path]:
@@ -51,15 +52,6 @@ def puppeteer_config() -> str | None:
     return None
 
 
-def find_node() -> str | None:
-    """Node itself. On Windows only an .exe counts."""
-    windows = os.name == "nt"
-    node = shutil.which("node.exe" if windows else "node")
-    if node and windows and not node.lower().endswith(".exe"):
-        return None
-    return node
-
-
 def renderer_script() -> Path | None:
     """The mmdc script of the repo's own mermaid-cli, or None if it isn't installed."""
     package = Path("node_modules/@mermaid-js/mermaid-cli")
@@ -75,21 +67,26 @@ def check(dirs: list[str]) -> list[str]:
     docs = design_docs(dirs)
     if not docs:
         return []
-    node = find_node()
+    node = find_program("node")
     if not node:
-        return ["Node.js not found. Install Node.js 22 (22.13 or later), then run 'npm ci'."]
+        return ["Node.js not found in a PATH folder outside this repo. "
+                "Install Node.js 22 (22.13 or later), then run 'npm ci'."]
     script = renderer_script()
     if not script:
         return ["mermaid-cli is not installed in this repo's node_modules. Run 'npm ci'. "
                 "If package.json does not list @mermaid-js/mermaid-cli, add it first."]
     errors = []
     cfg = puppeteer_config()
+    # Windows then keeps the current folder out when the renderer starts a program by name.
+    # os.environ upper-cases names on Windows; match it, so the variable has one spelling.
+    lookup = "NoDefaultCurrentDirectoryInExePath"
+    env = {**os.environ, lookup.upper() if os.name == "nt" else lookup: "1"}
     with tempfile.TemporaryDirectory() as tmp:
         for i, doc in enumerate(docs):
             cmd = [node, str(script), "-i", str(doc), "-o", str(Path(tmp) / f"out{i}.md")]
             if cfg:
                 cmd += ["-p", cfg]
-            r = subprocess.run(cmd, capture_output=True, text=True)
+            r = subprocess.run(cmd, env=env, capture_output=True, text=True)
             if r.returncode != 0:
                 errors.append(f"{doc}: Mermaid failed to render.\n{summarize_error((r.stderr or '') + (r.stdout or ''))}")
     return errors
