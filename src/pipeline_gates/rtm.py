@@ -7,7 +7,6 @@ passed. A comment like "# REQ-001" no longer satisfies the gate.
 
 from __future__ import annotations
 
-import glob
 import re
 import subprocess
 import xml.etree.ElementTree as ET
@@ -16,6 +15,7 @@ from dataclasses import dataclass, field
 
 from .programs import find_program
 from .reqs import ID_RE, Requirement, normalize_id
+from .results import JUNIT_ROOTS, matching_files
 
 _REC, _FLD = "\x1e", "\x1f"
 
@@ -37,7 +37,7 @@ def _ids_in(text: str) -> set[str]:
 
 
 def read_junit(patterns: list[str]) -> dict[str, Coverage]:
-    files = sorted({f for p in patterns for f in glob.glob(p, recursive=True)})
+    files = matching_files(patterns)
     if not files:
         raise FileNotFoundError(
             f"No JUnit XML found at {patterns}. Run the tests first (pipeline-gates test), "
@@ -49,6 +49,8 @@ def read_junit(patterns: list[str]) -> dict[str, Coverage]:
             root = ET.parse(f).getroot()
         except ET.ParseError as e:
             raise ValueError(f"{f} is not valid JUnit XML: {e}") from e
+        if root.tag not in JUNIT_ROOTS:
+            continue
         for case in root.iter("testcase"):
             name = case.get("name", "")
             label = f"{case.get('classname', '')}::{name}".strip(":")

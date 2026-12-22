@@ -1,7 +1,7 @@
 """pipeline-gates: the same checks locally and in CI.
 
     pipeline-gates lint      EARS lint and ID checks on the active specs
-    pipeline-gates test      run [tests] command (must write JUnit XML)
+    pipeline-gates test      delete old JUnit results, run [tests] command (must write JUnit XML)
     pipeline-gates rtm       traceability from JUnit results + commit Refs
     pipeline-gates mermaid   every design doc's diagrams render
     pipeline-gates all       lint, test, rtm, mermaid, stopping at the first failure
@@ -22,6 +22,7 @@ from . import mermaid as mermaid_gate
 from .config import DEFAULT_PATH, load_config
 from .lint import lint
 from .reqs import load
+from .results import clear_results, has_results
 from .rtm import build, parse_git_log, read_git_log, read_junit, render
 
 
@@ -53,8 +54,14 @@ def run_test(cfg) -> int:
             return 1
         _say("test", "SKIPPED. No specs and no test command yet.")
         return 0
+    _say("test", f"removed {clear_results(cfg.junit)} old result file(s)")
     _say("test", f"running: {cfg.test_command}")
-    return subprocess.run(cfg.test_command, shell=True).returncode
+    code = subprocess.run(cfg.test_command, shell=True).returncode
+    if code == 0 and not has_results(cfg.junit):
+        _say("test", f"The test command passed, but no JUnit result file matches {', '.join(cfg.junit)}. "
+             "Make [tests] command write JUnit XML there, or correct [tests] junit.", True)
+        return 1
+    return code
 
 
 def run_rtm(cfg, out: str, require_commits: bool) -> int:
