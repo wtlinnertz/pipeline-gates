@@ -104,3 +104,19 @@ breaks made their test fail; without a break every test passes (Windows, Python 
 | `test_REQ_SEC_504_the_only_program_run_is_the_gates` | `action.yml` | pip install added | AssertionError |
 | `test_REQ_SEC_504_the_only_program_run_is_the_gates` | `action.yml` | download added | AssertionError |
 | `test_REQ_SEC_504_the_only_program_run_is_the_gates` | `action.yml` | another action added | AssertionError |
+
+## Added after the branch review
+
+The review of 2026-12-21 found clauses that no test proved. Five more tests cover them, so the suite is
+now 83. With each break below, the whole suite passed before and exactly one test fails now.
+
+| Test | File broken | Break |
+| --- | --- | --- |
+| `test_REQ_510_every_clause_type_in_any_letter_case_is_accepted` | `src/pipeline_gates/reqs.py` | WHERE not accepted |
+| `test_REQ_510_every_clause_type_in_any_letter_case_is_accepted` | `src/pipeline_gates/reqs.py` | upper case required |
+| `test_REQ_524_a_passing_test_does_not_hide_a_failing_one` | `src/pipeline_gates/rtm.py` | a passing test hides a failing one |
+| `test_REQ_526_refs_starts_the_line_in_any_letter_case` | `src/pipeline_gates/rtm.py` | only `Refs:` accepted, not `REFS:` |
+| `test_REQ_526_refs_starts_the_line_in_any_letter_case` | `src/pipeline_gates/rtm.py` | Refs accepted in the middle of a line |
+| `test_REQ_526_older_commits_are_read` | `src/pipeline_gates/rtm.py` | only the newest commit read |
+| `test_REQ_528_require_commits_flag_decides_whether_a_missing_commit_fails` | `src/pipeline_gates/cli.py` | the flag ignored in `run_rtm` |
+| `test_REQ_528_require_commits_flag_decides_whether_a_missing_commit_fails` | `src/pipeline_gates/cli.py` | the flag ignored in `main` |

@@ -42,3 +42,20 @@ checked.
 
 - Low `src/pipeline_gates/cli.py:29`: `_say` does not flush, so when output is piped, as in CI, the test command's output comes before the `test: running:` line.
 - Low `tests/test_gates.py:72`: every test leaves its temp folder behind; `setUp` makes one and nothing removes it.
+
+## Found in the branch review
+
+- Low `src/pipeline_gates/rtm.py:49`: only XML parse errors are caught, so a result file with an unknown encoding ends in a stack trace, and one with an unsupported encoding fails without naming the file. REQ-522 is not true for these.
+- Low `src/pipeline_gates/reqs.py:33`: `REQ-001-foo` defines REQ-001 as well as being reported as malformed. Lint still fails, but REQ-503 is not strictly true.
+- Low `src/pipeline_gates/rtm.py:112`: REQ-528 should say "with passing tests and none failing". With one of each, the status is FAILING TEST, as REQ-524 says.
+- Low `tests/test_gates.py:98`: no test covers a dash after the ID or a list marker other than `-` (REQ-500), or a heading that ends a wrapped statement (REQ-501).
+- Low `tests/test_gates.py:93`: only level 3 headings are tested, not two to six (REQ-502).
+- Low `tests/test_gates.py:128`: a four-digit ID is tested in a list item, not in a heading (REQ-503).
+- Low `tests/test_gates.py:421`: no test has a spec that holds only malformed IDs (REQ-513).
+- Low `tests/test_gates.py:245`: no test has a document two folders deep or a second design folder (REQ-532).
+- Low `tests/test_gates.py:252`: the 8-line and 800-character limits, and the gate's use of the summary, are not tested (REQ-535).
+- Low `tests/test_gates.py:568`: a missing gate argument is not tested (REQ-543).
+- Low `tests/test_gates.py:350`: `--roots` is tested with lint only, and not against configured roots it should replace (REQ-545).
+- Low `tests/test_gates.py:606`: the stream of rtm's failure lines and of the empty-command error is not tested (REQ-548).
+- Low `openspec/changes/onboard/proposal.md:12`, `openspec/changes/onboard/design.md:14`: written before the renames and new tests, so "not applied yet", "Proposed only" and "in this round" are out of date. The partly proven table also misses clauses of REQ-510, REQ-524, REQ-526 and REQ-528, which now have tests.
+- Low `AGENTS.md:7`: the Install line also installs a copy of this repo's gates, so a gates command run without the `PYTHONPATH` lines uses that copy, not the pinned release.

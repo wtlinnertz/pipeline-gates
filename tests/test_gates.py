@@ -105,6 +105,14 @@ class ParsingAndLint(Base):
         text = "- REQ-001: WHEN a user submits name, email, and address, THE system SHALL create an account.\n"
         self.assertEqual(self.lint_text(text), [])
 
+    def test_REQ_510_every_clause_type_in_any_letter_case_is_accepted(self):
+        text = ("- REQ-001: WHERE exports are on, THE system SHALL do A.\n"
+                "- REQ-002: WHILE it is busy, WHEN a user logs in, THE system SHALL do B.\n"
+                "- REQ-003: IF a token is old, THEN THE system SHALL do C.\n"
+                "- REQ-004: when an order arrives, the system shall do D.\n")
+        reqs, bad = parse_file(write(self.tmp, "spec.md", text))
+        self.assertEqual((len(reqs), lint(reqs, bad)), (4, []))
+
     def test_REQ_509_non_ears_statement_fails(self):
         self.assertEqual(len(self.lint_text("- REQ-001: Orders should be fast.\n")), 1)
 
@@ -206,6 +214,10 @@ class Traceability(Base):
         self.assertEqual(refs["REQ-001"], ["aaaaaaaa"])
         self.assertEqual(refs["REQ-SEC-001"], ["aaaaaaaa"])
         self.assertNotIn("REQ-100", refs)
+
+    def test_REQ_526_refs_starts_the_line_in_any_letter_case(self):
+        refs = parse_git_log("dddddddd4444\x1ffeat: d\n\n  REFS: REQ-001\nsee Refs: REQ-002\n\x1e")
+        self.assertEqual(refs, {"REQ-001": ["dddddddd"]})
 
     def test_REQ_527_refs_line_ending_in_comma_continues_on_next_lines(self):
         # A squash merge of a PR description wraps long Refs: lines.
@@ -464,6 +476,27 @@ class Cli(Base):
                 self.assertEqual(self.gates("rtm")[0], 1)
                 self.assertIn(f"| {status} |", self.matrix())
 
+    def test_REQ_524_a_passing_test_does_not_hide_a_failing_one(self):
+        self.spec("- REQ-001: THE system SHALL do A.\n")
+        self.results(("test_REQ_001_a", "pass"), ("test_REQ_001_b", "fail"))
+        self.assertEqual(self.gates("rtm")[0], 1)
+        self.assertIn("| FAILING TEST |", self.matrix())
+
+    def test_REQ_526_older_commits_are_read(self):
+        self.spec("- REQ-001: THE system SHALL do A.\n")
+        subprocess.run(["git", "-C", str(self.tmp), "-c", "user.name=T", "-c", "user.email=t@example.com",
+                        "commit", "-q", "--allow-empty", "-m", "chore: later"], check=True)
+        self.results(("test_REQ_001_a", "pass"))
+        self.assertEqual(self.gates("rtm", "--require-commits")[0], 0, self.matrix())
+
+    def test_REQ_528_require_commits_flag_decides_whether_a_missing_commit_fails(self):
+        self.spec("- REQ-001: THE system SHALL do A.\n- REQ-002: THE system SHALL do B.\n")  # only REQ-001 has a commit
+        self.results(("test_REQ_001_a", "pass"), ("test_REQ_002_b", "pass"))
+        self.assertEqual(self.gates("rtm")[0], 0)
+        self.assertNotIn("NO COMMIT", self.matrix())
+        self.assertEqual(self.gates("rtm", "--require-commits")[0], 1)
+        self.assertEqual(self.matrix().count("| NO COMMIT |"), 1)
+
     def test_REQ_529_matrix_is_sorted_and_written_on_a_failing_run(self):
         long = "THE system SHALL " + "x" * 80
         self.spec(f"- REQ-002: {long}\n- REQ-001: THE system SHALL do A.\n")
@@ -683,6 +716,8 @@ class Action(Base):
         self.assertIn("lint: FAILED", done.stderr)
 
     def test_REQ_SEC_503_shell_characters_in_inputs_are_not_run(self):
+        script = (self.ROOT / "action.yml").read_text(encoding="utf-8").split("run: |")[1]
+        self.assertNotIn("${{", script)
         self.caller()
         name = "m.md; touch pwned; echo $(touch pwned)"
         done = self.run_real(gate="rtm", out=name)
