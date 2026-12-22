@@ -1,0 +1,5 @@
+# Agent OS Standards Index
+
+ci:
+  composite-action-safety:
+    description: Inputs via env never ${{ }} in run; set -euo pipefail; stdlib-only, no install or network
