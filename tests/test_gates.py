@@ -21,6 +21,10 @@ from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
+# Git sets these for its hooks. A test's own git must not follow them into the repo that runs the tests.
+for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
+    os.environ.pop(name, None)
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from pipeline_gates import __version__, cli, mermaid, programs  # noqa: E402
@@ -671,6 +675,67 @@ class CleanStart(Base):
         self.file(self.out / "test-results/x.xml")
         self.link(self.out / "app", self.repo / "sub")
         self.stopped("../test-results/*.xml", where=self.out / "app")
+
+    @unittest.skipUnless(os.name == "nt", "Windows only: a folder where letter case counts")
+    def test_REQ_556_a_folder_beside_the_repo_that_differs_only_in_case_is_outside(self):
+        self.base = self.tmp / "case"
+        self.base.mkdir()
+        done = subprocess.run(["fsutil", "file", "setCaseSensitiveInfo", str(self.base), "enable"], capture_output=True)
+        if done.returncode != 0:
+            self.skipTest("this folder cannot be made case sensitive")
+        self.repo = self.base / "repo"
+        (self.repo / ".git").mkdir(parents=True)
+        self.file(self.base / "Repo/r/t.xml")
+        self.stopped(os.path.realpath(self.base) + "/Repo/r/*.xml")
+
+    @unittest.skipIf(os.name == "nt", "Windows applies .. to the text, so the link is never entered")
+    def test_REQ_556_dot_dot_after_a_link_stops_the_gate(self):
+        self.file(self.repo / "r/keep/t.xml")
+        (self.repo / "r/sub").mkdir()
+        self.link(self.repo / "r/in", self.repo / "r/sub")
+        self.stopped("r/in/../keep/*.xml")
+
+    def test_REQ_556_dot_dot_after_a_real_folder_is_accepted(self):
+        a = self.file(self.repo / "r/keep/t.xml")
+        (self.repo / "r/sub").mkdir()
+        self.removed(1, self.run_test("r/sub/../keep/*.xml", writes="r/keep/new.xml"))
+        self.assertFalse(a.exists())
+
+    def test_REQ_556_an_absolute_pattern_through_a_link_stops_the_gate(self):
+        self.file(self.repo / "r/t.xml")
+        self.link(self.tmp / "alias", self.base)
+        self.stopped(os.path.realpath(self.tmp) + "/alias/repo/r/*.xml")
+
+    def test_REQ_556_without_git_only_the_current_folder_is_inside(self):
+        (self.repo / ".git").rmdir()
+        self.assertFalse([p for p in Path(os.path.realpath(self.repo)).parents if (p / ".git").exists()])
+        self.file(self.out / "t.xml")
+        self.stopped("../out/*.xml")
+
+    def test_REQ_556_a_repo_inside_the_repo_counts_as_inside(self):
+        (self.repo / "nested/.git").mkdir(parents=True)
+        a = self.file(self.repo / "nested/r/a.xml")
+        self.removed(1, self.run_test("nested/r/*.xml", writes="nested/r/new.xml"))
+        self.assertFalse(a.exists())
+
+    @unittest.skipUnless(os.name == "nt", "Windows ignores letter case")
+    def test_REQ_556_a_pattern_in_another_letter_case_is_accepted(self):
+        a = self.file(self.repo / "r/a.xml")
+        self.removed(1, self.run_test("R/*.xml"))
+        self.assertFalse(a.exists())
+
+    def test_REQ_557_a_written_file_that_cannot_be_read_fails(self):
+        real = ET.parse
+
+        def parse(source, *args):
+            if str(source).endswith("new.xml"):
+                raise PermissionError(13, "Permission denied", str(source))
+            return real(source, *args)
+
+        with mock.patch.object(ET, "parse", parse):
+            code, _, err = self.run_test()
+        self.assertEqual(code, 1, err)
+        self.assertIn("new.xml", err)
 
     # deletion that fails
 

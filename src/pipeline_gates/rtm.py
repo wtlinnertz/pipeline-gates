@@ -2,7 +2,7 @@
 
 Coverage comes from test RESULTS, not from text in test files: a requirement counts
 as covered only if a test case whose name or class name carries its ID ran and
-passed. A comment like "# REQ-001" no longer satisfies the gate.
+passed. A comment like "# REQ-001" does not satisfy the gate.
 """
 
 from __future__ import annotations

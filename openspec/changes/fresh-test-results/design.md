@@ -48,8 +48,10 @@ changes the repo while the gate runs.
      for an encoding it does not support.
   4. *It is where the pattern says, in the repo:*
      `written = os.path.normpath(os.path.join(os.path.realpath(os.getcwd()), match))`. The file is accepted
-     only if `os.path.normcase` of `target` and of `written` are equal, and `target` is inside the real path
-     of `_repo_root()`. Otherwise the gate refuses it.
+     only if `os.path.normcase` of `target` and of `written` are equal, and `target` starts with the real path
+     of `_repo_root()` and a separator, letter case included. Windows can let two folders differ in case only.
+     Elsewhere than Windows, a match with a link before a `..` is also refused: the system applies that `..`
+     after the link, and `normpath` would drop both from `written`. Otherwise the gate refuses the match.
 
   An `OSError` in checks 1 to 3 means the match could not be checked, and the gate stops and names it. This
   includes a dangling link and a link loop.
@@ -110,9 +112,11 @@ changes the repo while the gate runs.
 - [A broad pattern reaches a JUnit file in a linked package in `node_modules`, or a dangling link] → The gate
   stops and names the file. Use a narrower pattern.
 - [A folder mounted inside the repo] → On Linux and macOS a mount is not a link and counts as inside, so JUnit
-  files there that the pattern matches are deleted. On Windows a mounted volume reads as a link and is refused.
+  files there that the pattern matches are deleted. A volume mounted in a folder on Windows is not tested.
 - [JUnit files that git does not have cannot be brought back] → `README.md` says so, next to the advice on the
   pattern.
+- [On Windows, in a folder set to tell letter case apart, a link `r` to a sibling `R` in the repo] → The
+  comparison ignores case, so it does not see this link. The file deleted is in the repo.
 - [CI runs the tests on Linux only] → Every rule has a test that runs there. The Windows-only tests and the
   real check in `tasks.md` run on the owner's laptop.
 

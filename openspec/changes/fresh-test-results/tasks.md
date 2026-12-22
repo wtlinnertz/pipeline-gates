@@ -46,7 +46,7 @@ In PowerShell, in a new throwaway git repo outside this one. Use `python -P -m p
 
 ## 5. All gates
 
-- [ ] 5.1 Run `python -P -m pipeline_gates lint --roots openspec/changes/fresh-test-results/specs`, then `python -P -m pipeline_gates all --require-commits` as `AGENTS.md` says, with the work committed. Verify both exit 0.
+- [x] 5.1 Run `python -P -m pipeline_gates lint --roots openspec/changes/fresh-test-results/specs`, then `python -P -m pipeline_gates all --require-commits` as `AGENTS.md` says, with the work committed. Verify both exit 0.
 
 ## Workflow follow-up
 

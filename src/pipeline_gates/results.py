@@ -27,9 +27,16 @@ def _is_result(path: str) -> bool:
         return False
 
 
+def _link_before_dot_dot(here: str, match: str) -> bool:
+    """Elsewhere than Windows `..` applies after links, so the text of `link/..` alone hides the link."""
+    parts = Path(match).parts
+    last = max((i for i, part in enumerate(parts) if part == ".."), default=0)
+    return os.name != "nt" and any(os.path.islink(os.path.join(here, *parts[:i])) for i in range(1, last + 1))
+
+
 def clear_results(patterns: list[str]) -> int:
     """Delete the result files that match, and return how many. All are checked before any is deleted."""
-    repo = os.path.normcase(os.path.realpath(_repo_root()))
+    repo = os.path.join(os.path.realpath(_repo_root()), "")  # ends in a separator
     here = os.path.realpath(os.getcwd())
     targets: dict[str, str] = {}
     for match in matching_files(patterns):
@@ -42,7 +49,8 @@ def clear_results(patterns: list[str]) -> int:
                                "Nothing was deleted and the test command did not run.") from e
         # Where the pattern says the file is, had no part of the way there been a link.
         written = os.path.normcase(os.path.normpath(os.path.join(here, match)))
-        if os.path.normcase(target) != written or not Path(written).is_relative_to(repo):
+        # startswith on the real paths, not is_relative_to: two folders can differ in letter case only.
+        if os.path.normcase(target) != written or not target.startswith(repo) or _link_before_dot_dot(here, match):
             raise RuntimeError(
                 f"{match} is a JUnit result file that is outside this repo or is reached through a link. "
                 "Nothing was deleted and the test command did not run. Remove it, or make [tests] junit match "
