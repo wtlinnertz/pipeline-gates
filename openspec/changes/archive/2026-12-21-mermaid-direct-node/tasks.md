@@ -22,7 +22,7 @@ committed.
 
 ## 3. All gates
 
-- [ ] 3.1 Run `python -P -m pipeline_gates lint --roots openspec/changes/mermaid-direct-node/specs`, then `python -P -m pipeline_gates all --require-commits` as `AGENTS.md` says, with the work committed. Verify both exit 0.
+- [x] 3.1 Run `python -P -m pipeline_gates lint --roots openspec/changes/mermaid-direct-node/specs`, then `python -P -m pipeline_gates all --require-commits` as `AGENTS.md` says, with the work committed. Verify both exit 0.
 
 ## Workflow follow-up
 
