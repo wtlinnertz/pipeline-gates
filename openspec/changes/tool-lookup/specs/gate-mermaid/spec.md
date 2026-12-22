@@ -1,5 +1,20 @@
 # Spec Delta
 
+## ADDED Requirements
+
+### Requirement: REQ-SEC-508 Programs the renderer starts
+WHEN the mermaid gate starts the renderer, THE mermaid gate SHALL set NoDefaultCurrentDirectoryInExePath in the renderer's environment, so that a program the renderer starts by name is not taken from the current folder.
+
+Source: `src/pipeline_gates/mermaid.py` (`check`)
+
+#### Scenario: The renderer's environment
+- **WHEN** the gate starts the renderer
+- **THEN** the renderer gets `NoDefaultCurrentDirectoryInExePath` and the rest of the gate's environment, and the gate's own environment is unchanged
+
+#### Scenario: A program started by name
+- **WHEN** on Windows the renderer starts a program by name through a shell and a file of that name is in the repo root
+- **THEN** that file is not started
+
 ## MODIFIED Requirements
 
 ### Requirement: REQ-536 Node or mermaid-cli is missing

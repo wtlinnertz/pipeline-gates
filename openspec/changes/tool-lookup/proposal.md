@@ -15,6 +15,8 @@
 - **BREAKING** for a project whose only git or Node is installed inside the repo, such as in `.venv`: that
   copy is skipped. Install the program outside the repo.
 - On Windows only `git.exe` and `node.exe` count.
+- `mermaid` starts its renderer with `NoDefaultCurrentDirectoryInExePath` set, so that on Windows a program
+  the renderer starts by name is not taken from the current folder.
 
 Not in this change: the test command in `tools/gates.toml`, which runs the project's own code by design;
 items 162 to 166 and 172 to 174; a version bump; a release.
@@ -28,7 +30,8 @@ items 162 to 166 and 172 to 174; a version bump; a release.
 ### Modified Capabilities
 
 - `gate-rtm`: adds REQ-555 (git is missing).
-- `gate-mermaid`: the Source lines of REQ-536 and REQ-SEC-506. What they require is unchanged.
+- `gate-mermaid`: adds REQ-SEC-508 (programs the renderer starts). The Source lines of REQ-536 and
+  REQ-SEC-506 change; what they require is unchanged.
 
 ## Impact
 

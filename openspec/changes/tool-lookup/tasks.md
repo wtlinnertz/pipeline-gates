@@ -25,16 +25,18 @@
 - [ ] 2.2 Add a REQ-SEC-507 test for each gate, `rtm` and `mermaid`, through the command line with only `subprocess.run` faked: a program in the repo root and one in a repo subfolder on PATH, and the real one further along. Verify, after 2.4, that each gate exits 0 and starts exactly one command (`mermaid` has one document), whose first item is the real program's absolute path.
 - [ ] 2.3 Add a REQ-555 test: with specs and results present, no git on PATH, then PATH not set, then git only in a repo folder on PATH, `rtm` exits 1, starts nothing, and its message has `git not found`, `Install Git` and `PATH`. Add the last case for Node to the REQ-536 tests. Verify they pass after 2.4.
 - [ ] 2.4 Use `find_program` for git in `read_git_log` and for Node in `check`, with the messages in `design.md`, and remove `find_node`. Verify the whole suite passes, and that `git grep -nE "shutil|find_node" -- src` finds nothing.
-- [ ] 2.5 Change the Dependencies item in `README.md` to say that git and Node must be in a PATH folder outside the project. Verify by reading it against REQ-SEC-507.
+- [ ] 2.5 Add REQ-SEC-508 tests. On every platform: the environment given to `subprocess.run` has `NoDefaultCurrentDirectoryInExePath` and every other variable of the gate's, and `os.environ` is unchanged. Windows only: with a real run and a stand-in renderer that starts a program by name through a shell, a `.cmd` file of that name in the repo root is not started. Verify they pass after 2.6.
+- [ ] 2.6 Give the renderer's `subprocess.run` a copy of the environment with the variable set, as `design.md` decides. Verify the tests of 2.5 pass.
+- [ ] 2.7 Change the Dependencies item in `README.md` to say that git and Node must be in a PATH folder outside the project. Verify by reading it against REQ-SEC-507.
 
 ## 3. Real check on the owner's Windows laptop
 
 In PowerShell, in a new throwaway git repo outside this one. Use `python -P -m pipeline_gates` with
 `PYTHONPATH` on this repo's `src`. Nothing from this group is committed here.
 
-- [ ] 3.1 Set up the repo: one commit with `Refs: REQ-001`; `tools/gates.toml` with `[specs] roots = ["specs"]` and `[tests] junit = ["test-results/*.xml"]`; a spec with `- REQ-001: THE system SHALL do A.`; a result file with a passing `test_REQ_001_a`; one design doc with a diagram; and a stand-in `node_modules/@mermaid-js/mermaid-cli` whose `bin.mmdc` script writes `process.execPath` to `node-used.txt`. Copy `C:\Windows\System32\whoami.exe` to the repo root as `git.exe` and as `node.exe`. Verify `Get-AuthenticodeSignature` says `Valid` for both.
-- [ ] 3.2 In that shell only, remove `NoDefaultCurrentDirectoryInExePath` and verify it is gone. Run `rtm --require-commits`. Verify it exits 0 and `rtm.md` has the commit's short SHA, which only the real git can give.
-- [ ] 3.3 In the same shell, run `mermaid`. Verify it exits 0 and `node-used.txt` has the path of the installed Node, not the one in the repo.
+- [ ] 3.1 Set up the repo: one commit with `Refs: REQ-001`; `tools/gates.toml` with `[specs] roots = ["specs"]` and `[tests] junit = ["test-results/*.xml"]`; a spec with `- REQ-001: THE system SHALL do A.`; a result file with a passing `test_REQ_001_a`; one design doc with a diagram; and a stand-in `node_modules/@mermaid-js/mermaid-cli` whose `bin.mmdc` script writes `process.execPath` to `node-used.txt` and then starts a program by name through a shell, with a `.cmd` file of that name in the repo root that leaves a marker file. Copy `C:\Windows\System32\whoami.exe` to the repo root as `git.exe` and as `node.exe`. Verify `Get-AuthenticodeSignature` says `Valid` for both.
+- [ ] 3.2 In that shell only, remove `NoDefaultCurrentDirectoryInExePath`. Run `rtm --require-commits`. Verify it exits 0 and `rtm.md` has the commit's short SHA, which only the real git can give.
+- [ ] 3.3 In the same shell, run `mermaid`. Verify it exits 0, `node-used.txt` has the path of the installed Node, and the marker file is not there.
 - [ ] 3.4 Give the owner the output of 3.1 to 3.3, then delete the throwaway folder. Verify `git status` here shows nothing from this group.
 
 ## 4. All gates
@@ -43,6 +45,6 @@ In PowerShell, in a new throwaway git repo outside this one. Use `python -P -m p
 
 ## Workflow follow-up
 
-- Commits that carry this work have one line `Refs: REQ-536, REQ-555, REQ-SEC-506, REQ-SEC-507`.
-- The normal gates read `openspec/specs`, so they check REQ-555 and REQ-SEC-507 only once this change is
-  archived. Run `all --require-commits` again after archiving.
+- Commits that carry this work have one line `Refs: REQ-536, REQ-555, REQ-SEC-506, REQ-SEC-507, REQ-SEC-508`.
+- The normal gates read `openspec/specs`, so they check REQ-555, REQ-SEC-507 and REQ-SEC-508 only once
+  this change is archived. Run `all --require-commits` again after archiving.

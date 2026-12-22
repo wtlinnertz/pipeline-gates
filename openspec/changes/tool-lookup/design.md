@@ -57,6 +57,12 @@ run on Python 3.11 or later, on Windows, Linux and macOS, with the standard libr
     stack trace, exit 1 (REQ-547).
   - Node: `Node.js not found in a PATH folder outside this repo. Install Node.js 22 (22.13 or later), then
     run 'npm ci'.`
+- **The renderer's environment is a copy of the gate's, with `NoDefaultCurrentDirectoryInExePath` set.**
+  The copy is passed to `subprocess.run`; `os.environ` is not changed. On Windows `os.environ` upper-cases
+  names, so the copy sets the upper-case name there and there is one spelling only. Elsewhere names are case
+  sensitive, so it keeps the documented one. Windows reads the variable when a program is started by name,
+  both by `cmd.exe` and by Node's own `spawn`. It is set on every platform and has no effect outside
+  Windows.
 - **REQ-SEC-507 gets its own spec folder, `program-lookup`.** The rule belongs to two gates, so
   `gate-rtm` or `gate-mermaid` would each hide it from the other, and stating it in both would let the two
   drift apart. `cli` is about the command line and `gates-config` about the settings file.
@@ -70,6 +76,8 @@ run on Python 3.11 or later, on Windows, Linux and macOS, with the standard libr
   Node.js installer both provide an `.exe`.
 - [Following links by hand is about 20 lines that must be right] → Each kind of link has its own test, and
   the resolved path is checked as well.
+- [A program the renderer starts that ignores the variable] → Not covered. The requirement is that the
+  gate sets it.
 - [Links on a virtual drive that Windows cannot resolve] → The program is skipped and reported as not
   found. Install it on a normal drive.
 - [CI runs the tests on Linux only] → Every scenario but the Windows launcher runs there. The Windows-only
