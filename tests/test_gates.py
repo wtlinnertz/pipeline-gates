@@ -335,6 +335,11 @@ class Mermaid(Base):
                 self.assert_not_started(self.render(0, installed=False),
                                         "mermaid-cli is not installed", "Node.js not found")
 
+    def test_REQ_536_a_script_that_cannot_be_checked_counts_as_not_installed(self):
+        with mock.patch.object(mermaid.Path, "is_file", side_effect=PermissionError("denied")):
+            result = self.render(0)
+        self.assert_not_started(result, "mermaid-cli is not installed", "Node.js not found")
+
     def test_REQ_SEC_506_file_names_reach_the_renderer_as_one_argument(self):
         names = ["a&b.md", "a;b.md", "a%PATH%.md", "a^b.md", "a$HOME.md", "a'b.md", "a(b).md", "a b & (c).md"]
         write(self.tmp, "tools/gates.toml", "")

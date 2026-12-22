@@ -39,7 +39,7 @@ How `node`, `npx` and `git` are looked up on PATH is item 161.
     does not list @mermaid-js/mermaid-cli, add it first.`
 - **A damaged install counts as not installed.** Unless `package.json` can be read and its `bin.mmdc` is a
   string that names an existing file (`is_file()`, so not a folder), the second message is shown. `npm ci`
-  fixes a damaged install.
+  fixes a damaged install. Past that check the gate trusts the renderer's exit code, as before.
 
 ## Risks / Trade-offs
 
@@ -47,7 +47,7 @@ How `node`, `npx` and `git` are looked up on PATH is item 161.
 - [A package manager without a `node_modules` folder, such as Yarn Plug'n'Play, is not supported] → The
   same message. The projects this gate serves use npm.
 - [A later mermaid-cli renames its `mmdc` entry] → The gate fails with the second message, which `npm ci`
-  does not fix; the gate needs a change then. It never passes without rendering.
+  does not fix; the gate needs a change then.
 - [A Windows Node manager offers only a `.cmd` or `.bat` launcher] → The gate reports Node.js as not found
   although `node` works in a terminal. Installing Node.js itself fixes it.
 - [CI runs the tests on Linux only] → The Windows-only tests run on the owner's laptop, not in CI.

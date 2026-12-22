@@ -52,7 +52,7 @@ def puppeteer_config() -> str | None:
 
 
 def find_node() -> str | None:
-    """Node itself. On Windows only an .exe counts: a .cmd or .bat file would run in a command shell."""
+    """Node itself. On Windows only an .exe counts."""
     windows = os.name == "nt"
     node = shutil.which("node.exe" if windows else "node")
     if node and windows and not node.lower().endswith(".exe"):
@@ -66,9 +66,9 @@ def renderer_script() -> Path | None:
     try:
         manifest = json.loads((package / "package.json").read_text(encoding="utf-8"))
         script = package / manifest["bin"]["mmdc"]
+        return script if script.is_file() else None
     except (OSError, ValueError, KeyError, TypeError):
         return None
-    return script if script.is_file() else None
 
 
 def check(dirs: list[str]) -> list[str]:

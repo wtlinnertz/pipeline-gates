@@ -10,7 +10,7 @@
 ### Requirement: REQ-536 Node or mermaid-cli is missing
 IF a diagram needs rendering and either Node.js is not found or mermaid-cli is not installed in the repo's own node_modules, THEN THE mermaid gate SHALL fail with a message that names the missing one and says how to install it.
 
-Source: `src/pipeline_gates/mermaid.py` (`check`)
+Source: `src/pipeline_gates/mermaid.py` (`check`, `find_node`, `renderer_script`)
 
 #### Scenario: No Node
 - **WHEN** a document has a diagram and Node.js is not on PATH
@@ -25,7 +25,7 @@ Source: `src/pipeline_gates/mermaid.py` (`check`)
 ### Requirement: REQ-SEC-506 No command shell
 THE mermaid gate SHALL start the renderer without a command shell, so that a document's file name is only ever data.
 
-Source: `src/pipeline_gates/mermaid.py` (`check`)
+Source: `src/pipeline_gates/mermaid.py` (`check`, `find_node`)
 
 #### Scenario: Shell characters in a file name
 - **WHEN** a document with a diagram has shell characters in its file name
