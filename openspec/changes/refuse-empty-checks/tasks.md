@@ -34,10 +34,10 @@ Every test runs on Linux and Windows.
 
 In a new throwaway repo outside this one, with `PYTHONPATH` on this repo's `src`. Nothing from this group is committed.
 
-- [ ] 6.1 Run the whole suite on Windows. Verify nothing fails.
-- [ ] 6.2 With `root` in place of `roots`, run `all`. Verify it exits 1 and names `root`. Put `roots` back, and run `all` with a command that writes a passing result. Verify it exits 0.
-- [ ] 6.3 In the kit, run `lint` and `mermaid`, and then `rtm` on the results of the kit's last test run. Verify all three exit 0.
+- [x] 6.1 Run the whole suite on Windows. Verify nothing fails.
+- [x] 6.2 With `root` in place of `roots`, run `all`. Verify it exits 1 and names `root`. Put `roots` back, and run `all` with a command that writes a passing result. Verify it exits 0.
+- [x] 6.3 In the kit, run `lint` and `mermaid`, and then `rtm` on the results of the kit's last test run. Verify all three exit 0.
 
 ## 7. All gates
 
-- [ ] 7.1 With the work committed, run `lint --roots openspec/changes/refuse-empty-checks/specs`, then `all --require-commits` as `AGENTS.md` says. Verify both exit 0.
+- [x] 7.1 With the work committed, run `lint --roots openspec/changes/refuse-empty-checks/specs`, then `all --require-commits` as `AGENTS.md` says. Verify both exit 0.
