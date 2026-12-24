@@ -35,7 +35,7 @@ _LINE_REQ = re.compile(
 )
 _OPENSPEC_HEADING = re.compile(r"^#{2,6}\s*Requirement:\s*(?P<id>REQ-(?:SEC-)?\d{3})\b")
 
-_DELTA_HEADING = re.compile(r"^## +(\w+) Requirements\s*$", re.MULTILINE)
+_SECTION = re.compile(r"^##+[ \t]+(.+)$", re.MULTILINE)
 
 # EARS: optional WHILE/WHEN/WHERE preconditions (which may contain commas),
 # optional IF ... THEN, then THE <system> SHALL <response>.
@@ -127,8 +127,12 @@ def spec_files(roots: list[str]) -> list[Path]:
 
 
 def _only_renames(path: Path) -> bool:
-    """An OpenSpec delta that only renames requirements has no statement to read."""
-    return set(_DELTA_HEADING.findall(path.read_text(encoding="utf-8"))) == {"RENAMED"}
+    """An OpenSpec delta that only renames requirements has no statement to read.
+
+    Like OpenSpec, it takes the heading in any letter case. Any other heading may hold something unread.
+    """
+    titles = _SECTION.findall(path.read_text(encoding="utf-8-sig"))
+    return {" ".join(title.upper().rstrip("# \t").split()) for title in titles} == {"RENAMED REQUIREMENTS"}
 
 
 def load(roots: list[str]) -> tuple[list[Requirement], list[Malformed]]:

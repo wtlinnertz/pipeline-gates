@@ -1576,6 +1576,24 @@ class NothingChecked(Base):
         write(self.tmp, "specs/b/spec.md", renamed + "## ADDED Requirements\n### Requirement: No ID\nTHE system SHALL.\n")
         self.refused("lint", str(Path("specs/b/spec.md")))
 
+    def test_REQ_564_a_rename_heading_is_read_as_openspec_reads_it(self):
+        pair = "- FROM: `### Requirement: A`\n- TO: `### Requirement: B`\n"
+        for heading in ("## Renamed requirements", "##\tRENAMED  Requirements", "## RENAMED Requirements ##",
+                        "\ufeff## RENAMED Requirements"):
+            with self.subTest(heading):
+                write(self.tmp, "specs/b/spec.md", f"{heading}\n{pair}")
+                self.assertEqual(self.gates("lint"), (0, "lint: 1 requirements OK\n", ""))
+
+    def test_REQ_564_a_file_with_any_section_beside_the_renames_is_named(self):
+        renamed = "## RENAMED Requirements\n- FROM: `### Requirement: A`\n- TO: `### Requirement: B`\n"
+        for more in ("## Added requirements\n### Requirement: No ID\nTHE system SHALL x.\n",
+                     "##\tADDED Requirements\n### Requirement: No ID\nTHE system SHALL x.\n",
+                     "## Requirements\n### Requirement: No ID\nTHE system SHALL x.\n",
+                     "### Functional Requirements\n- **FR-001**: System MUST bill people\n"):
+            with self.subTest(more):
+                write(self.tmp, "specs/b/spec.md", renamed + more)
+                self.refused("lint", str(Path("specs/b/spec.md")))
+
     def test_REQ_519_REQ_564_only_malformed_ids_are_reported_by_lint_and_fail_rtm(self):
         write(self.tmp, "specs/a/spec.md", "- REQ-01: THE system SHALL do A.\n")
         write(self.tmp, "test-results/r.xml", junit([("a", "pass")]))
@@ -1591,12 +1609,18 @@ class NothingChecked(Base):
     def test_REQ_533_REQ_565_only_docs_designs_may_be_missing(self):
         self.config('[mermaid]\ndesign_dirs = ["docs/designs"]\n')
         self.assertEqual(self.gates("mermaid"), (0, "mermaid: OK\n", ""))
-        self.config('[mermaid]\ndesign_dirs = ["docs/designs", "docs/desings"]\n')
-        err = self.refused("mermaid", "'docs/desings' is not a folder")
+        self.config('[mermaid]\ndesign_dirs = ["docs/designs", "docs/desings", "Docs/Designs"]\n')
+        err = self.refused("mermaid", "'docs/desings' is not a folder", "'Docs/Designs' is not a folder")
         self.assertNotIn("'docs/designs'", err)
         self.config('[mermaid]\ndesign_dirs = ["docs/designs"]\n')
         write(self.tmp, "docs/designs", "a file")
         self.refused("mermaid", "'docs/designs' is not a folder")
+        with self.subTest("a link to nothing"):
+            (self.tmp / "docs/designs").unlink()
+            (self.tmp / "gone").mkdir()  # a junction needs its target to exist when it is made
+            self.link(self.tmp / "docs/designs", self.tmp / "gone")
+            (self.tmp / "gone").rmdir()
+            self.refused("mermaid", "'docs/designs' is not a folder")
 
 
 class Action(Base):

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .programs import find_program
 
-_MAY_BE_MISSING = Path("docs/designs")  # the project template names it before a project has one
+_MAY_BE_MISSING = "docs/designs"  # the project template names it before a project has one
 
 
 def design_docs(dirs: list[str]) -> list[Path]:
@@ -67,7 +67,7 @@ def renderer_script() -> Path | None:
 
 def check(dirs: list[str]) -> list[str]:
     missing = [d for d in dirs if not Path(d).is_dir()
-               and (Path(d) != _MAY_BE_MISSING or Path(d).exists())]
+               and (Path(d).as_posix() != _MAY_BE_MISSING or os.path.lexists(d))]
     if missing:
         return [f"design folder '{d}' is not a folder in this repo. Check [mermaid] design_dirs in tools/gates.toml."
                 for d in missing]
