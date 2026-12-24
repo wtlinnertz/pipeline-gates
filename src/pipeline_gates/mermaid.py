@@ -11,6 +11,8 @@ from pathlib import Path
 
 from .programs import find_program
 
+_MAY_BE_MISSING = Path("docs/designs")  # the project template names it before a project has one
+
 
 def design_docs(dirs: list[str]) -> list[Path]:
     """Markdown files under the design folders (recursive) that contain a mermaid block."""
@@ -64,6 +66,11 @@ def renderer_script() -> Path | None:
 
 
 def check(dirs: list[str]) -> list[str]:
+    missing = [d for d in dirs if not Path(d).is_dir()
+               and (Path(d) != _MAY_BE_MISSING or Path(d).exists())]
+    if missing:
+        return [f"design folder '{d}' is not a folder in this repo. Check [mermaid] design_dirs in tools/gates.toml."
+                for d in missing]
     docs = design_docs(dirs)
     if not docs:
         return []

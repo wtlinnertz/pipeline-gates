@@ -842,7 +842,9 @@ class Mermaid(Base):
         self.assertEqual(mermaid.summarize_error("something odd\nmore"), "something odd\nmore")
 
     def test_REQ_533_no_design_docs_passes(self):
-        self.assertEqual(mermaid.check([str(self.tmp / "docs/designs")]), [])
+        folder = self.tmp / "docs/designs"
+        folder.mkdir(parents=True)
+        self.assertEqual(mermaid.check([str(folder)]), [])
 
     CLI = Path("node_modules/@mermaid-js/mermaid-cli")
 
@@ -1387,6 +1389,214 @@ class Cli(Base):
         for gate in ("lint", "test", "rtm", "mermaid"):
             with self.subTest(gate=gate):
                 self.assertEqual(self.run_all(gate)[2], f"{gate}: FAILED\n")
+
+
+class NothingChecked(Base):
+    """A gate must not pass when it checked nothing. The result files are cut-down copies of real output."""
+
+    JEST_TODO = ('<testsuites tests="1" failures="0"><testsuite name="undefined" errors="0" failures="0" skipped="0" '
+                 'tests="1"><testcase classname=" REQ-001 greets" name=" REQ-001 greets" time="0"></testcase>'
+                 '<testcase classname=" other" name=" other" time="0.001"></testcase></testsuite></testsuites>')
+    JEST_QUICK = ('<testsuites tests="2" failures="0"><testsuite name="undefined" errors="0" failures="0" skipped="0" '
+                  'tests="2"><testcase classname=" REQ-001 greets" name=" REQ-001 greets" time="0"></testcase>'
+                  '<testcase classname=" other" name=" other" time="0"></testcase></testsuite></testsuites>')
+    SUREFIRE_RERUN = ('<testsuite name="ATest" tests="1" errors="0" skipped="0" failures="0">'
+                      '<testcase name="REQ_001_ok" classname="ATest" time="0.0"/>'
+                      '<testcase name="other" classname="ATest" time="0.003"><flakyFailure message="x"/></testcase>'
+                      '</testsuite>')
+    GOOGLETEST_DISABLED = ('<testsuites tests="1" failures="0" disabled="1"><testsuite name="REQ_001" tests="1" '
+                           'failures="0" disabled="1"><testcase name="DISABLED_greets" status="notrun" '
+                           'result="suppressed" time="0." classname="REQ_001"/></testsuite></testsuites>')
+    CTEST_DISABLED = ('<testsuite name="(empty)" tests="1" failures="0" disabled="1" skipped="0">'
+                      '<testcase name="REQ-001_greets" classname="REQ-001_greets" time="0" status="disabled">'
+                      '<properties/><system-out>Disabled</system-out></testcase></testsuite>')
+    PLAYWRIGHT_FAIL = ('<testsuites tests="1" failures="0"><testsuite name="a.spec.js" tests="1" failures="0">'
+                       '<testcase name="REQ-001 greets" classname="a.spec.js" time="0.005"><properties>'
+                       '<property name="fail" value=""></property></properties></testcase></testsuite></testsuites>')
+    # Surefire 3.0.0 writes the time 0 as "0", later versions as "0.0".
+    SUREFIRE_3_0_RERUN = SUREFIRE_RERUN.replace('"0.0"', '"0"')
+    PLAYWRIGHT_FAIL_THAT_PASSED = PLAYWRIGHT_FAIL.replace(
+        "</testcase>", '<failure message="x">Expected to fail, but passed.</failure></testcase>')
+    NODE_FAILING_TODO = ('<testsuites><testcase name="REQ-001 greets" time="0.0006" classname="test" failure="1 == 2">'
+                         '<skipped type="todo" message="true"/><failure message="1 == 2"/></testcase></testsuites>')
+
+    def setUp(self):
+        super().setUp()
+        self.config('[specs]\nroots = ["specs"]\n')
+        write(self.tmp, "specs/a/spec.md", "- REQ-001: THE system SHALL do A.\n")
+        subprocess.run(["git", "init", "-q", str(self.tmp)], check=True)
+        subprocess.run(["git", "-C", str(self.tmp), "-c", "user.name=T", "-c", "user.email=t@example.com",
+                        "commit", "-q", "--allow-empty", "-m", "feat: a"], check=True)
+
+    def config(self, text: str) -> None:
+        write(self.tmp, "tools/gates.toml", text)
+
+    def refused(self, gate: str, *says: str) -> str:
+        """The gate exits 1, says each text on standard error, and shows no stack trace. Returns that text."""
+        code, out, err = self.gates(gate)
+        self.assertEqual(code, 1, out)
+        for words in says:
+            self.assertIn(words, err)
+        return err
+
+    def rtm(self, xml: str) -> str:
+        """The status that rtm gives REQ-001 from this result file."""
+        (self.tmp / "rtm.md").unlink(missing_ok=True)
+        write(self.tmp, "test-results/r.xml", xml)
+        self.gates("rtm")
+        row = next(ln for ln in (self.tmp / "rtm.md").read_text(encoding="utf-8").splitlines() if "| REQ-001 |" in ln)
+        return row.split("|")[-2].strip()
+
+    def after_command(self, xml: str) -> tuple[int, str, str]:
+        """The test gate, with a command that writes this result file and exits 0."""
+        write(self.tmp, "cmd.py", "import pathlib\np = pathlib.Path('test-results'); p.mkdir(exist_ok=True)\n"
+                                  f"(p / 'r.xml').write_text({xml!r})\n")
+        command = f'"{Path(sys.executable).as_posix()}" cmd.py'
+        self.config(f"[tests]\ncommand = {json.dumps(command)}\n")
+        return self.gates("test")
+
+    # settings
+
+    def test_REQ_558_an_unknown_key_stops_every_gate(self):
+        self.config('[specs]\nroot = ["specs"]\n')
+        for gate in ("lint", "test", "rtm", "mermaid", "all"):
+            with self.subTest(gate):
+                self.refused(gate, "tools/gates.toml", "'root'", "[specs]", "roots")
+
+    def test_REQ_558_an_unknown_section_or_a_key_outside_a_section_is_named(self):
+        for text, name in (('[spec]\nroots = ["specs"]\n', "spec"), ('roots = ["specs"]\n', "roots")):
+            with self.subTest(name):
+                self.config(text)
+                self.refused("lint", f"'{name}'", "specs, tests, mermaid")
+
+    def test_REQ_559_a_value_of_the_wrong_type_is_named(self):
+        for text, setting, wanted in (
+                ('[specs]\nroots = "specs"\n', "[specs] roots", "a list of texts"),
+                ('[specs]\nroots = [1]\n', "[specs] roots", "a list of texts"),
+                ('[mermaid]\ndesign_dirs = "docs/designs"\n', "[mermaid] design_dirs", "a list of texts"),
+                ('[tests]\ncommand = ["pytest"]\n', "[tests] command", "a text"),
+                ('[tests]\ncommand = false\n', "[tests] command", "a text"),
+                ('[tests]\njunit = [1]\n', "[tests] junit", "a text or a list of texts"),
+                ("specs = 1\n", "[specs]", "a section")):
+            with self.subTest(text):
+                self.config(text)
+                self.refused("mermaid", f"{setting} must be {wanted}")
+
+    # results, in the test gate
+
+    def test_REQ_560_a_failure_in_the_results_fails_the_gate(self):
+        for name, case in (("failure", '<testcase classname="t" name="b"><failure/></testcase>'),
+                           ("error", '<testcase classname="t" name="b"><error/></testcase>'),
+                           ("status fail", '<testcase classname="t" name="b" status="fail"/>'),
+                           ("status failed", '<testcase classname="t" name="b" status="failed"/>')):
+            with self.subTest(name):
+                code, _, err = self.after_command(f'<testsuite><testcase name="a"/>{case}</testsuite>')
+                self.assertEqual(code, 1)
+                self.assertIn("t::b", err)
+
+    def test_REQ_560_an_error_outside_a_test_case_fails_the_gate(self):
+        for name, xml in (("in a suite", '<testsuites><testsuite><error message="x"/><testcase name="a"/></testsuite></testsuites>'),
+                          ("in the root", '<testsuites><failure/><testsuite><testcase name="a"/></testsuite></testsuites>')):
+            with self.subTest(name):
+                code, _, err = self.after_command(xml)
+                self.assertEqual(code, 1)
+                self.assertIn("r.xml", err)
+
+    def test_REQ_560_a_failing_todo_is_not_a_failure(self):
+        xml = self.NODE_FAILING_TODO.replace("</testsuites>", '<testcase name="a"/></testsuites>')
+        self.assertEqual(self.after_command(xml)[0], 0)
+
+    def test_REQ_561_no_passed_test_fails_the_gate(self):
+        for name, xml in (("no test", "<testsuites/>"), ("skipped", junit([("a", "skip"), ("b", "skip")])),
+                          ("disabled", self.GOOGLETEST_DISABLED)):
+            with self.subTest(name):
+                code, _, err = self.after_command(xml)
+                self.assertEqual(code, 1)
+                self.assertIn("no test passed", err)
+
+    # results, in rtm
+
+    def test_REQ_525_REQ_562_a_test_that_proves_nothing_does_not_count(self):
+        for name, xml in (("GoogleTest", self.GOOGLETEST_DISABLED), ("CTest", self.CTEST_DISABLED),
+                          ("Playwright", self.PLAYWRIGHT_FAIL)):
+            with self.subTest(name):
+                self.assertEqual(self.rtm(xml), "SKIPPED ONLY")
+
+    def test_REQ_563_a_jest_todo_stops_test_and_rtm(self):
+        code, _, err = self.after_command(self.JEST_TODO)
+        self.assertEqual(code, 1)
+        self.assertIn("r.xml", err)
+        self.assertIn("test.skip", err)
+        self.config('[specs]\nroots = ["specs"]\n')
+        self.refused("rtm", "r.xml", "test.skip")
+
+    def test_REQ_524_REQ_560_an_expected_failure_that_passed_is_a_failure(self):
+        self.assertEqual(self.rtm(self.PLAYWRIGHT_FAIL_THAT_PASSED), "FAILING TEST")
+        code, _, err = self.after_command(self.PLAYWRIGHT_FAIL_THAT_PASSED)
+        self.assertEqual(code, 1)
+        self.assertIn("REQ-001 greets", err)
+
+    def test_REQ_563_other_files_with_a_low_count_or_the_time_0_are_read(self):
+        marked = self.JEST_TODO.replace('greets" time="0"></testcase>', 'greets" time="0"><skipped/></testcase>')
+        self.assertEqual(self.rtm(marked), "SKIPPED ONLY")
+        for name, xml in (("Jest", self.JEST_QUICK), ("Surefire", self.SUREFIRE_RERUN),
+                          ("Surefire 3.0.0", self.SUREFIRE_3_0_RERUN)):
+            with self.subTest(name):
+                self.assertEqual(self.rtm(xml), "OK")
+
+    # specs
+
+    def test_REQ_564_a_spec_file_in_which_nothing_was_read_is_named(self):
+        write(self.tmp, "specs/b/spec.md", "- **FR-001**: System MUST bill people\n")
+        write(self.tmp, "specs/c/spec.md", "")
+        write(self.tmp, "test-results/r.xml", junit([("REQ-001", "pass")]))
+        for gate in ("lint", "rtm"):
+            with self.subTest(gate):
+                err = self.refused(gate, str(Path("specs/b/spec.md")), str(Path("specs/c/spec.md")))
+                self.assertNotIn(str(Path("specs/a/spec.md")), err)
+
+    def test_REQ_564_every_root_without_a_spec_file_is_named(self):
+        self.config('[specs]\nroots = ["specs", "more", "other"]\n')
+        write(self.tmp, "more/requirements.md", "- REQ-002: THE system SHALL do B.\n")
+        (self.tmp / "other/spec.md").mkdir(parents=True)
+        write(self.tmp, "specs/b/spec.md", "")
+        write(self.tmp, "test-results/r.xml", junit([("REQ-001", "pass")]))
+        for gate in ("lint", "rtm"):
+            with self.subTest(gate):
+                self.refused(gate, f"found in {Path('specs/b/spec.md')}, more, other.")
+
+    def test_REQ_508_REQ_564_an_openspec_delta_that_only_renames_is_accepted(self):
+        renamed = "## RENAMED Requirements\n- FROM: `### Requirement: A`\n- TO: `### Requirement: B`\n"
+        write(self.tmp, "specs/b/spec.md", renamed)
+        self.assertEqual(self.gates("lint"), (0, "lint: 1 requirements OK\n", ""))
+        with self.subTest("REQ-508: nothing else to lint"):
+            code, _, err = self.gates("lint", "--roots", "specs/b")
+            self.assertEqual(code, 1)
+            self.assertIn("no requirements found", err)
+        write(self.tmp, "specs/b/spec.md", renamed + "## ADDED Requirements\n### Requirement: No ID\nTHE system SHALL.\n")
+        self.refused("lint", str(Path("specs/b/spec.md")))
+
+    def test_REQ_519_REQ_564_only_malformed_ids_are_reported_by_lint_and_fail_rtm(self):
+        write(self.tmp, "specs/a/spec.md", "- REQ-01: THE system SHALL do A.\n")
+        write(self.tmp, "test-results/r.xml", junit([("a", "pass")]))
+        self.refused("lint", "'REQ-01' is not a valid ID")
+        self.refused("rtm", "no requirements found")
+
+    def test_REQ_505_spec_md_is_found_in_any_letter_case(self):
+        write(self.tmp, "specs/b/Spec.md", "- REQ-002: Orders should be fast.\n")
+        self.refused("lint", "REQ-002 is not EARS")
+
+    # design folders
+
+    def test_REQ_533_REQ_565_only_docs_designs_may_be_missing(self):
+        self.config('[mermaid]\ndesign_dirs = ["docs/designs"]\n')
+        self.assertEqual(self.gates("mermaid"), (0, "mermaid: OK\n", ""))
+        self.config('[mermaid]\ndesign_dirs = ["docs/designs", "docs/desings"]\n')
+        err = self.refused("mermaid", "'docs/desings' is not a folder")
+        self.assertNotIn("'docs/designs'", err)
+        self.config('[mermaid]\ndesign_dirs = ["docs/designs"]\n')
+        write(self.tmp, "docs/designs", "a file")
+        self.refused("mermaid", "'docs/designs' is not a folder")
 
 
 class Action(Base):

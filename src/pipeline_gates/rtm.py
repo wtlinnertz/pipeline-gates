@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 
 from .programs import find_program
 from .reqs import ID_RE, Requirement, normalize_id
-from .results import JUNIT_ROOTS, matching_files
+from .results import JUNIT_ROOTS, matching_files, read_cases
 
 _REC, _FLD = "\x1e", "\x1f"
 
@@ -51,20 +51,10 @@ def read_junit(patterns: list[str]) -> dict[str, Coverage]:
             raise ValueError(f"{f} is not valid JUnit XML: {e}") from e
         if root.tag not in JUNIT_ROOTS:
             continue
-        for case in root.iter("testcase"):
-            name = case.get("name", "")
-            label = f"{case.get('classname', '')}::{name}".strip(":")
-            ids = _ids_in(name) | _ids_in(case.get("classname", ""))
-            if not ids:
-                continue
-            if case.find("skipped") is not None:
-                bucket = "skipped"
-            elif case.find("failure") is not None or case.find("error") is not None:
-                bucket = "failed"
-            else:
-                bucket = "passed"
-            for rid in ids:
-                lst = getattr(cov[rid], bucket)
+        for classname, name, outcome in read_cases(root, f):
+            label = f"{classname}::{name}".strip(":")
+            for rid in _ids_in(name) | _ids_in(classname):
+                lst = getattr(cov[rid], outcome)
                 if label not in lst:
                     lst.append(label)
     return cov
