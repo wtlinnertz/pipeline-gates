@@ -15,6 +15,7 @@ import argparse
 from dataclasses import replace
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from . import __version__
@@ -22,7 +23,7 @@ from . import mermaid as mermaid_gate
 from .config import DEFAULT_PATH, load_config
 from .lint import lint
 from .reqs import load
-from .results import clear_results, has_results
+from .results import clear_results, read_cases, result_files
 from .rtm import build, parse_git_log, read_git_log, read_junit, render
 
 
@@ -57,11 +58,24 @@ def run_test(cfg) -> int:
     _say("test", f"removed {clear_results(cfg.junit)} old result file(s)")
     _say("test", f"running: {cfg.test_command}")
     code = subprocess.run(cfg.test_command, shell=True).returncode
-    if code == 0 and not has_results(cfg.junit):
+    if code != 0:
+        return code
+    files = result_files(cfg.junit)
+    if not files:
         _say("test", f"The test command passed, but no JUnit result file matches {', '.join(cfg.junit)}. "
              "Make [tests] command write JUnit XML there, or correct [tests] junit.", True)
         return 1
-    return code
+    cases = [case for f in files for case in read_cases(ET.parse(f).getroot(), f)]
+    failed = [f"{classname}::{name}".strip(":") for classname, name, outcome in cases if outcome == "failed"]
+    if failed:
+        _say("test", f"The test command passed, but its results show failed test(s): {', '.join(failed)}. "
+             "Make [tests] command exit with an error when a test fails. If it reruns failed tests, "
+             "have it write only the last try.", True)
+        return 1
+    if not any(outcome == "passed" for _, _, outcome in cases):
+        _say("test", f"The test command passed, but no test passed in {', '.join(files)}.", True)
+        return 1
+    return 0
 
 
 def run_rtm(cfg, out: str, require_commits: bool) -> int:

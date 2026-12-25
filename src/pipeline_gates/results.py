@@ -1,4 +1,4 @@
-"""The JUnit result files that [tests] junit matches."""
+"""The JUnit result files that [tests] junit matches, and what their test cases prove."""
 
 from __future__ import annotations
 
@@ -6,11 +6,14 @@ import glob
 import os
 import stat
 import xml.etree.ElementTree as ET
+from collections.abc import Iterator
 from pathlib import Path
 
 from .programs import _repo_root
 
 JUNIT_ROOTS = ("testsuite", "testsuites")
+_NOT_RUN = ("notrun", "disabled")  # GoogleTest and CTest write only this status for a disabled test
+_FAILED = ("fail", "failed")
 
 
 def matching_files(patterns: list[str]) -> list[str]:
@@ -25,6 +28,44 @@ def _is_result(path: str) -> bool:
         return ET.parse(path).getroot().tag in JUNIT_ROOTS
     except (ET.ParseError, ValueError, LookupError):  # the last two: an encoding Python does not support
         return False
+
+
+def _outcome(case: ET.Element) -> str:
+    if case.find("skipped") is not None:
+        return "skipped"
+    if case.find("failure") is not None or case.find("error") is not None or case.get("status") in _FAILED:
+        return "failed"
+    if case.get("status") in _NOT_RUN or case.find("properties/property[@name='fail']") is not None:
+        return "skipped"  # the property: Playwright's mark on a test that is expected to fail, and did
+    return "passed"
+
+
+def _has_jest_todo(suite: ET.Element) -> bool:
+    """jest-junit writes a test.todo like a passed test, with the time "0", but leaves it out of the suite's count.
+
+    The time is needed too, because a low count alone doesn't say that a test did not run.
+    """
+    cases = suite.findall("testcase")
+    count = suite.get("tests", "")
+    return (count.isdecimal() and int(count) < len(cases)
+            and any(c.get("time") == "0" and _outcome(c) == "passed" for c in cases))
+
+
+def read_cases(root: ET.Element, path: str) -> Iterator[tuple[str, str, str]]:
+    """(class name, name, outcome) of each test case; the outcome is passed, failed or skipped.
+
+    ValueError if the file shows a failure outside any test case, or a test that did not run and has no mark.
+    """
+    for suite in (e for e in root.iter() if e.tag in JUNIT_ROOTS):
+        if suite.find("failure") is not None or suite.find("error") is not None:
+            raise ValueError(f"{path} shows a failure outside any test case. Look for a test suite that crashed.")
+        # Surefire's count is too low as well when it reruns failing tests, but its root is one testsuite.
+        if root.tag == "testsuites" and _has_jest_todo(suite):
+            raise ValueError(f"{path} lists more tests than it says were run, as jest-junit does for test.todo. "
+                             "The gates can't tell which one did not run. "
+                             "Use test.skip in place of test.todo: it is marked in the file.")
+    for case in root.iter("testcase"):
+        yield case.get("classname", ""), case.get("name", ""), _outcome(case)
 
 
 def _link_before_dot_dot(here: str, match: str) -> bool:
@@ -72,5 +113,5 @@ def clear_results(patterns: list[str]) -> int:
     return removed
 
 
-def has_results(patterns: list[str]) -> bool:
-    return any(_is_result(match) for match in matching_files(patterns))
+def result_files(patterns: list[str]) -> list[str]:
+    return [match for match in matching_files(patterns) if _is_result(match)]

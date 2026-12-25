@@ -35,6 +35,8 @@ _LINE_REQ = re.compile(
 )
 _OPENSPEC_HEADING = re.compile(r"^#{2,6}\s*Requirement:\s*(?P<id>REQ-(?:SEC-)?\d{3})\b")
 
+_SECTION = re.compile(r"^##+[ \t]+(.+)$", re.MULTILINE)
+
 # EARS: optional WHILE/WHEN/WHERE preconditions (which may contain commas),
 # optional IF ... THEN, then THE <system> SHALL <response>.
 EARS = re.compile(
@@ -119,15 +121,35 @@ def spec_files(roots: list[str]) -> list[Path]:
         base = Path(root)
         if not base.exists():
             raise FileNotFoundError(f"Spec root '{root}' does not exist. Check [specs] roots in tools/gates.toml.")
-        files.extend(sorted(base.rglob("spec.md")) if base.is_dir() else [base])
+        files.extend(sorted(p for p in base.rglob("*") if p.name.lower() == "spec.md" and not p.is_dir())
+                     if base.is_dir() else [base])
     return files
+
+
+def _only_renames(path: Path) -> bool:
+    """An OpenSpec delta that only renames requirements has no statement to read.
+
+    Like OpenSpec, it takes the heading in any letter case. Any other heading may hold something unread.
+    """
+    titles = _SECTION.findall(path.read_text(encoding="utf-8-sig"))
+    return {" ".join(title.upper().rstrip("# \t").split()) for title in titles} == {"RENAMED REQUIREMENTS"}
 
 
 def load(roots: list[str]) -> tuple[list[Requirement], list[Malformed]]:
     reqs: list[Requirement] = []
     bad: list[Malformed] = []
-    for f in spec_files(roots):
-        r, b = parse_file(f)
-        reqs.extend(r)
-        bad.extend(b)
+    unread: list[str] = []
+    for root in roots:
+        files = spec_files([root])
+        if not files:
+            unread.append(root)
+        for f in files:
+            r, b = parse_file(f)
+            if not r and not b and not _only_renames(f):
+                unread.append(str(f))
+            reqs.extend(r)
+            bad.extend(b)
+    if unread:
+        raise ValueError(f"no requirements found in {', '.join(unread)}. "
+                         "Expected spec.md files with '- **REQ-001**: WHEN ..., THE system SHALL ...'")
     return reqs, bad

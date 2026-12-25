@@ -19,10 +19,16 @@ Dependabot offers the new SHA to every project.
   checkout's `src` folder on `PYTHONPATH`, then `python -P -m pipeline_gates all --require-commits`.
 - **Config:** each project's `tools/gates.toml`. `--config <file>` reads another file, and
   `--roots <folder> ...` replaces the spec roots, for example with one OpenSpec change's specs.
+  A section or key the gates don't know, or a value of the wrong type, stops every gate. A design folder must
+  exist, except `docs/designs`.
+- **Specs:** `lint` and `rtm` fail when a spec root holds no `spec.md`, or when they read nothing in one of those files.
 - **Result files:** before it runs the test command, `test` deletes the JUnit files that match
   `[tests] junit`, tracked ones too. `git restore` brings back only what git has, so other files cannot be
   brought back. It deletes nothing and fails if one of them is outside the repo or behind a link. The command
   must then write a result there, or `test` fails. Point the pattern at a folder that holds only results.
+- **Results that fail `test`, also when the command exits 0:** a failed test, an error outside any test, or no
+  passed test at all. A Jest `test.todo` stops `test` and `rtm`, because Jest's reporter writes it like a passed test.
+  Use `test.skip`. A tool that writes every try of a rerun test, such as `gotestsum --rerun-fails`, fails it too.
 - **Dependencies:** no Python packages, only the standard library. `rtm` runs `git`, and
   `mermaid` runs Node with the mermaid-cli in the project's own `node_modules`. `git` and Node
   must be in a PATH folder outside the repo; on Windows, as `git.exe` and `node.exe`.
@@ -31,5 +37,6 @@ Dependabot offers the new SHA to every project.
 Coverage is read from JUnit XML test results, not from text in test files. A requirement
 counts only if a test with its ID in the name or class name ran and passed. Any failing test
 with the ID fails it, and with `--require-commits` it also needs a commit with its ID on a
-`Refs:` line. `rtm` counts only result files with the XML root `testsuite` or `testsuites`. On its own it
+`Refs:` line. A test marked as skipped, not run, disabled or (in Playwright) expected to fail doesn't count.
+Jest and Vitest leave no mark on a test that is expected to fail, so that one counts as passed. `rtm` counts only result files with the XML root `testsuite` or `testsuites`. On its own it
 reads whatever is there, so run `test` first, as `all` does.
