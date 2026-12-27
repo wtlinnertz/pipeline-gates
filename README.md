@@ -14,14 +14,14 @@ Dependabot offers the new SHA to every project.
   - for `mermaid`, Node.js and mermaid-cli, once a design doc has a diagram.
 - **Locally:** `uv tool install git+https://github.com/wtlinnertz/pipeline-gates@<tag>`, then
   `pipeline-gates all --require-commits` in a project. Same checks as CI on a pull request,
-  except the security scans.
+  except the security scans and the comparison with the base branch (see "Specs stay checked").
 - **Locally, without uv**, whose install and launcher Windows Smart App Control can block: put a
   checkout's `src` folder on `PYTHONPATH`, then `python -P -m pipeline_gates all --require-commits`.
 - **Config:** each project's `tools/gates.toml`. `--config <file>` reads another file, and
   `--roots <folder> ...` replaces the spec roots, for example with one OpenSpec change's specs.
   A section or key the gates don't know, or a value of the wrong type, stops every gate. A design folder must
   exist, except `docs/designs`.
-- **Specs stay checked:** on a pull request the action passes `--base origin/<base branch>`. `rtm` then fails when a
+- **Specs stay checked:** on a pull request the action passes `--base refs/remotes/origin/<base branch>`. `rtm` then fails when a
   requirement that the base's spec roots find in the current files is not in this run's roots, or when the base has
   roots and this run has none. It also fails when git can't read that branch or its settings file is damaged. To do
   the same locally, fetch first and add `--base origin/main`. The other gates ignore the option.

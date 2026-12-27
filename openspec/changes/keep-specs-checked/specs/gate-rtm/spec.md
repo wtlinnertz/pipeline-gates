@@ -33,7 +33,7 @@ Source: `src/pipeline_gates/cli.py` (`run_rtm`); `src/pipeline_gates/rtm.py` (`r
 
 #### Scenario: Action on a pull request
 - **WHEN** the action runs for a pull request into the branch `main`
-- **THEN** it gives the gates `origin/main` as the base ref, and passes the branch name to the shell only as an environment variable
+- **THEN** it gives the gates that branch's full ref name, `refs/remotes/origin/main`, as the base ref, and passes the branch name to the shell only as an environment variable
 
 #### Scenario: Action on another event
 - **WHEN** the action runs where GitHub gives no base branch, such as on a push

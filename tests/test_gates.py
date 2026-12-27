@@ -1865,7 +1865,8 @@ class Action(Base):
     def test_REQ_566_a_pull_requests_base_branch_is_passed(self):
         for branch in ("main", "release/1.x", "a;touch${IFS}pwned;$(touch${IFS}pwned)"):
             with self.subTest(branch=branch):
-                self.assertEqual(self.python_calls(gate="rtm", base_ref=branch)[-2:], ["--base", f"origin/{branch}"])
+                self.assertEqual(self.python_calls(gate="rtm", base_ref=branch)[-2:],
+                                 ["--base", f"refs/remotes/origin/{branch}"])
         self.assertFalse((self.tmp / "pwned").exists())
         self.assertNotIn("--base", self.python_calls(gate="rtm"))
 

@@ -22,7 +22,8 @@ the diff shows to the reviewer.
 - **No spec roots at all is its own check**, so it also fails when the spec folders are gone and no ID is left to
   compare.
 - **The action passes the ref; the gates don't read `GITHUB_BASE_REF`.** Tests that run the gates in temporary repos on
-  CI would inherit that variable. The branch name goes through `env:`, as `composite-action-safety.md` asks.
+  CI would inherit that variable. The action gives the full name,
+  `refs/remotes/origin/<branch>`, which can only mean the base branch. The branch name goes through `env:`, as `composite-action-safety.md` asks.
 - **The comparison is in `rtm`, not in `lint`.** `rtm` already uses git. The action passes the ref to every
   gate, as it does `--require-commits`, and the others ignore it.
 - **`git ls-tree <ref> -- <settings path>`, then `git cat-file blob <id>`.** `ls-tree` tells the two cases apart that `git
