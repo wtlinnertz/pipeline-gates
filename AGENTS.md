@@ -52,7 +52,7 @@ Name the requirements a commit implements in one line of its message, with full 
 Stop and ask the owner, with a recommendation and what the other choice costs, before you:
 
 - change what was asked for: its scope, a requirement, or behaviour someone relies on
-- change a file that `.github/CODEOWNERS` lists by path, such as the gates or these rules
+- change a file that `.github/CODEOWNERS` lists on a line other than `*`, such as the gates or these rules
 - add a dependency or an MCP server: pin its exact version, and give it only the access it needs
 - delete or overwrite anything git cannot bring back
 - merge, tag, release or deploy

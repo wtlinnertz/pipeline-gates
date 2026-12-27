@@ -1,5 +1,5 @@
-# Who GitHub asks to review a change: the owner, for every file. It blocks a merge only when branch
-# protection on main requires a review from code owners. The last matching line wins.
+# Who GitHub asks to review a change: the owner, for every file. It blocks a merge only when
+# branch protection or a ruleset on main requires a review from code owners. The last matching line wins.
 *                                 @wtlinnertz
 # The files AGENTS.md says to ask about before changing them.
 /.github/                         @wtlinnertz
