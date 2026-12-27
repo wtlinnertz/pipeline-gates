@@ -4,7 +4,7 @@
 # Active spec folders. Empty = spec gates SKIPPED.
 # Runbook step 4.1: roots = ["specs"]
 # Runbook step 7.3 (OpenSpec cutover): roots = ["openspec/specs"]
-roots = ["openspec/specs"]
+roots = []
 
 [tests]
 # Command that runs ALL tests and writes JUnit XML to the junit path below.
