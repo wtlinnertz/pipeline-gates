@@ -1623,6 +1623,159 @@ class NothingChecked(Base):
             self.refused("mermaid", "'docs/designs' is not a folder")
 
 
+class BaseBranch(Base):
+    """rtm with --base. The branch `base` holds the base's files; the folder holds the pull request's.
+
+    Every requirement has a passing test, so only the comparison can fail a run."""
+
+    ONE, TWO = "- REQ-001: THE system SHALL do A.\n", "- REQ-002: THE system SHALL do B.\n"
+
+    def base(self, settings: str | bytes | None, **specs: str) -> None:
+        """Commit this settings file and these spec files as the base. Then they are also the pull request's."""
+        for folder, text in specs.items():
+            write(self.tmp, f"{folder}/a/spec.md", text)
+        write(self.tmp, "keep.txt", "")
+        if settings is not None:
+            write(self.tmp, "tools/gates.toml", "").write_bytes(
+                settings if isinstance(settings, bytes) else settings.encode("utf-8"))
+        git = ["git", "-C", str(self.tmp), "-c", "user.name=T", "-c", "user.email=t@example.com"]
+        subprocess.run(["git", "init", "-q", str(self.tmp)], check=True)
+        subprocess.run(git + ["add", "-A"], check=True, capture_output=True)
+        subprocess.run(git + ["commit", "-q", "-m", "feat: a"], check=True)
+        subprocess.run(git + ["branch", "base"], check=True)
+        write(self.tmp, "test-results/r.xml",
+              junit([(f"test_REQ_00{n}_a", "pass") for n in (1, 2, 3)] + [("test_REQ_SEC_001_a", "pass")]))
+
+    def roots(self, *names: str) -> str:
+        text = f"[specs]\nroots = {json.dumps(names, ensure_ascii=False)}\n"
+        write(self.tmp, "tools/gates.toml", text)
+        return text
+
+    def refused(self, *says: str, gate: str = "rtm", ref: str = "base") -> str:
+        code, out, err = self.gates(gate, "--base", ref)
+        self.assertEqual(code, 1, out + err)
+        self.assertNotIn("rtm: SKIPPED", out)
+        self.assertNotIn("Traceback", err)
+        for words in says:
+            self.assertIn(words, err)
+        return err
+
+    def passes(self, *argv: str) -> str:
+        code, out, err = self.gates("rtm", "--base", "base", *argv)
+        self.assertEqual(code, 0, err)
+        return out
+
+    def test_REQ_518_REQ_566_no_spec_roots_left_fails(self):
+        self.base(self.roots("specs", "more"), specs=self.ONE, more=self.TWO)
+        for text in ("[specs]\nroots = []\n", "[specs]\n", ""):
+            with self.subTest(text=text):
+                write(self.tmp, "tools/gates.toml", text)
+                for gate in ("rtm", "all"):
+                    self.refused("specs, more", "Put the roots back", gate=gate)
+        shutil.rmtree(self.tmp / "specs")
+        shutil.rmtree(self.tmp / "more")
+        self.refused("specs, more")
+        self.assertFalse((self.tmp / "rtm.md").exists())
+
+    def test_REQ_566_every_requirement_left_out_is_named(self):
+        text = self.ONE + "- REQ-SEC-001: THE system SHALL do S.\n"
+        self.base(self.roots("specs", "sp\u00e9c"), specs=self.TWO, **{"sp\u00e9c": text})
+        write(self.tmp, "other/spec.md", "- REQ-003: THE system SHALL do C.\n")
+        for roots, missing in ((["specs"], "REQ-001, REQ-SEC-001"), (["other"], "REQ-001, REQ-002, REQ-SEC-001"),
+                               (["sp\u00e9c/a"], "REQ-002")):
+            with self.subTest(roots=roots):
+                self.roots(*roots)
+                err = self.refused(f": {missing}. ", "Put the roots back", "move the requirements")
+                self.assertNotIn("REQ-003", err)
+
+    def test_REQ_566_the_roots_option_is_compared_too(self):
+        self.base(self.roots("specs", "more"), specs=self.ONE, more=self.TWO)
+        code, _, err = self.gates("rtm", "--base", "base", "--roots", "more")
+        self.assertEqual(code, 1)
+        self.assertIn("REQ-001", err)
+
+    def test_REQ_566_the_comparison_comes_before_results_and_history(self):
+        self.base(self.roots("specs", "more"), specs=self.ONE, more=self.TWO)
+        shutil.rmtree(self.tmp / "test-results")
+        self.roots("more")
+        self.refused("REQ-001", "Put the roots back")
+
+    def test_REQ_566_a_project_in_a_subfolder_is_compared(self):
+        write(self.tmp, "app/tools/gates.toml", '[specs]\nroots = ["specs"]\n')
+        self.base(self.roots(), **{"app/specs": self.ONE})
+        write(self.tmp, "app/tools/gates.toml", "")
+        code, _, err = self.gates("rtm", "--base", "base", where=self.tmp / "app")
+        self.assertEqual(code, 1)
+        self.assertIn("Put the roots back", err)
+
+    def test_REQ_566_the_same_roots_pass(self):
+        self.base(self.roots("specs"), specs=self.ONE + self.TWO)
+        self.assertIn("2 requirements, 0 failing", self.passes())
+        with self.subTest("a requirement is removed from its file"):
+            write(self.tmp, "specs/a/spec.md", self.ONE)
+            self.assertIn("1 requirements, 0 failing", self.passes())
+
+    def test_REQ_566_specs_moved_with_the_roots_pass(self):
+        self.base(self.roots("specs"), specs=self.ONE)
+        self.roots("openspec/specs")
+        write(self.tmp, "openspec/specs/a/spec.md", self.ONE + self.TWO)
+        self.passes()  # the old folder is kept, as in the runbook
+        (self.tmp / "specs/a/spec.md").rename(self.tmp / "specs/a/README.md")
+        self.passes()  # it holds no spec file any more
+        shutil.rmtree(self.tmp / "specs")
+        self.passes()
+
+    def test_REQ_518_REQ_566_nothing_to_compare_without_roots_on_the_base(self):
+        for name, settings in (("empty", "[specs]\nroots = []\n"), ("no key", "[tests]\n"), ("no file", None)):
+            with self.subTest(name):
+                self.tmp = Path(tempfile.mkdtemp())
+                self.base(settings, specs=self.ONE)
+                self.roots()
+                self.assertIn("rtm: SKIPPED", self.passes())
+                self.assertFalse((self.tmp / "rtm.md").exists())
+                self.roots("specs")  # switched on for the first time
+                self.assertIn("1 requirements, 0 failing", self.passes())
+
+    def test_REQ_566_the_other_gates_ignore_the_ref(self):
+        self.base(self.roots("specs"), specs=self.ONE)
+        self.roots()
+        for gate in ("lint", "test", "mermaid"):
+            with self.subTest(gate=gate):
+                self.assertEqual(self.gates(gate, "--base", "gone")[0], 0)
+
+    def test_REQ_567_a_ref_that_is_not_there_fails(self):
+        self.base(self.roots("specs"), specs=self.ONE)
+        for roots in (["specs"], []):
+            for ref in ("origin/gone", ""):
+                with self.subTest(roots=roots, ref=ref):
+                    self.roots(*roots)
+                    self.refused(f"'{ref}'", "fetch-depth: 0", ref=ref)
+
+    def test_REQ_567_missing_git_fails_without_spec_roots_too(self):
+        self.base(self.roots(), specs=self.ONE)
+        with mock.patch.dict(os.environ, {"PATH": tempfile.mkdtemp()}):
+            self.refused("git not found")
+
+    def test_REQ_567_a_damaged_settings_file_on_the_base_fails(self):
+        for settings, says in (("[specs\n", "line 1"), (b'[specs]\nroots = ["\xff"]\n', "utf-8"),
+                               ('[specs]\nroots = "specs"\n', "[specs] roots must be a list of texts"),
+                               ("[specs]\nroots = [1]\n", "[specs] roots must be a list of texts"),
+                               ('specs = "specs"\n', "[specs] must be a section")):
+            with self.subTest(settings=settings):
+                self.tmp = Path(tempfile.mkdtemp())
+                self.base(settings, specs=self.ONE)
+                self.roots("specs")
+                self.refused("tools/gates.toml at base: ", says)
+
+    def test_REQ_567_other_settings_on_the_base_are_not_checked(self):
+        text = 'loose = 1\n[specs]\nroots = ["specs"]\nroot = 1\n[tests]\ncommand = 1\n[extra]\nx = 1\n'
+        self.base(text, specs=self.ONE)
+        self.roots("specs")
+        self.passes()
+        self.roots()
+        self.refused("Put the roots back")
+
+
 class Action(Base):
     """The command line in action.yml, run from a caller's checkout."""
 
@@ -1659,7 +1812,7 @@ class Action(Base):
     def run_action(self, path: str, **inputs: str) -> subprocess.CompletedProcess:
         """Run action.yml's script in the caller's folder as GitHub does: fill in the expressions, then bash."""
         head, step = (self.ROOT / "action.yml").read_text(encoding="utf-8").split("\nruns:\n")
-        values = {"github.action_path": str(self.ROOT)}
+        values = {"github.action_path": str(self.ROOT), "github.base_ref": inputs.pop("base_ref", "")}
         for name, default in re.findall(r'^  ([\w-]+):\n(?:    .*\n)*?    default: "?([^"\n]*)"?$', head, re.M):
             values[f"inputs.{name}"] = default
         values |= {f"inputs.{name.replace('_', '-')}": value for name, value in inputs.items()}
@@ -1708,6 +1861,26 @@ class Action(Base):
         for value in ("True", "false", "1", ""):
             with self.subTest(value=value):
                 self.assertNotIn("--require-commits", self.python_calls(gate="rtm", require_commits=value))
+
+    def test_REQ_566_a_pull_requests_base_branch_is_passed(self):
+        for branch in ("main", "release/1.x", "a;touch${IFS}pwned;$(touch${IFS}pwned)"):
+            with self.subTest(branch=branch):
+                self.assertEqual(self.python_calls(gate="rtm", base_ref=branch)[-2:], ["--base", f"origin/{branch}"])
+        self.assertFalse((self.tmp / "pwned").exists())
+        self.assertNotIn("--base", self.python_calls(gate="rtm"))
+
+    def test_REQ_566_dropped_specs_fail_the_step_on_a_pull_request(self):
+        self.caller()
+        git = ["git", "-C", str(self.tmp), "-c", "user.name=T", "-c", "user.email=t@example.com"]
+        subprocess.run(git + ["add", "-A"], check=True, capture_output=True)
+        subprocess.run(git + ["commit", "-q", "-m", "feat: b"], check=True)
+        subprocess.run(git + ["update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
+        write(self.tmp, "tools/gates.toml", "[specs]\nroots = []\n")
+        done = self.run_real(gate="rtm", base_ref="main")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("Put the roots back", done.stderr)
+        done = self.run_real(gate="rtm")
+        self.assertEqual((done.returncode, "rtm: SKIPPED" in done.stdout), (0, True), done.stderr)
 
     def test_REQ_551_python_on_path_gets_the_actions_source_folder(self):
         self.assertEqual(self.python_calls(gate="lint"),

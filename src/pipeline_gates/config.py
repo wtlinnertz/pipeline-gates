@@ -41,6 +41,18 @@ def _check(data: dict, path: str) -> None:
                 raise ValueError(f"{path}: [{section}] {key} must be {wanted}.")
 
 
+def base_roots(data: bytes, where: str) -> list[str]:
+    """The spec roots in the base's settings file. The rest is not checked: it may be for another release."""
+    try:
+        specs = tomllib.loads(data.decode("utf-8")).get("specs", {})
+    except ValueError as e:
+        raise ValueError(f"{where}: {e}") from e
+    if isinstance(specs, dict):
+        specs = {"roots": specs.get("roots", [])}
+    _check({"specs": specs}, where)
+    return specs["roots"]
+
+
 def load_config(path: str = DEFAULT_PATH) -> GatesConfig:
     p = Path(path)
     if not p.exists():

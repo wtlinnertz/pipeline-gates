@@ -22,9 +22,9 @@ from . import __version__
 from . import mermaid as mermaid_gate
 from .config import DEFAULT_PATH, load_config
 from .lint import lint
-from .reqs import load
+from .reqs import load, parse_file, spec_files
 from .results import clear_results, read_cases, result_files
-from .rtm import build, parse_git_log, read_git_log, read_junit, render
+from .rtm import build, parse_git_log, read_base_roots, read_git_log, read_junit, render
 
 
 def _say(gate: str, msg: str, err: bool = False) -> None:
@@ -78,11 +78,22 @@ def run_test(cfg) -> int:
     return 0
 
 
-def run_rtm(cfg, out: str, require_commits: bool) -> int:
+def run_rtm(cfg, out: str, require_commits: bool, base: list[str]) -> int:
+    """`base`: the base branch's spec roots, or none."""
+    advice = "Put the roots back in [specs] roots in tools/gates.toml, or move the requirements to this run's roots."
+    if base and not cfg.spec_roots:
+        _say("rtm", f"the base has spec roots ({', '.join(base)}) and this run has none. {advice}", True)
+        return 1
     if not cfg.spec_roots:
         _say("rtm", "SKIPPED. [specs] roots is empty in tools/gates.toml.")
         return 0
     reqs, _ = load(cfg.spec_roots)
+    base_files = spec_files([root for root in base if Path(root).exists()])
+    left_out = {r.id for f in base_files for r in parse_file(f)[0]} - {r.id for r in reqs}
+    if left_out:
+        _say("rtm", f"in the base's spec roots ({', '.join(base)}) but not in this run's: "
+             f"{', '.join(sorted(left_out))}. {advice}", True)
+        return 1
     if not reqs:
         _say("rtm", "no requirements found.", True)
         return 1
@@ -114,6 +125,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--require-commits", action="store_true", help="rtm: every requirement needs a Refs: commit")
     ap.add_argument("--roots", nargs="+", help="lint/rtm: check these spec folders instead of [specs] roots "
                     "(e.g. one OpenSpec change's specs)")
+    ap.add_argument("--base", metavar="REF", help="rtm: fail when a requirement that the spec roots at this git ref "
+                    "cover is not checked (e.g. origin/main)")
     args = ap.parse_args(argv)
 
     try:
@@ -123,7 +136,8 @@ def main(argv: list[str] | None = None) -> int:
         gates = {
             "lint": lambda: run_lint(cfg),
             "test": lambda: run_test(cfg),
-            "rtm": lambda: run_rtm(cfg, args.out, args.require_commits),
+            "rtm": lambda: run_rtm(cfg, args.out, args.require_commits,
+                                   [] if args.base is None else read_base_roots(args.base, args.config)),
             "mermaid": lambda: run_mermaid(cfg),
         }
         order = ["lint", "test", "rtm", "mermaid"] if args.gate == "all" else [args.gate]

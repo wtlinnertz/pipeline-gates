@@ -10,7 +10,7 @@ Dependabot offers the new SHA to every project.
 - **What the caller sets up:** Python 3.11+. The action runs from its own folder and installs
   nothing, so also set up:
   - for `test`, the project's runtime and dependencies;
-  - for `rtm` with `require-commits`, the full git history (`fetch-depth: 0` on the checkout);
+  - for `rtm` on a pull request, or with `require-commits`, the full git history (`fetch-depth: 0` on the checkout);
   - for `mermaid`, Node.js and mermaid-cli, once a design doc has a diagram.
 - **Locally:** `uv tool install git+https://github.com/wtlinnertz/pipeline-gates@<tag>`, then
   `pipeline-gates all --require-commits` in a project. Same checks as CI on a pull request,
@@ -21,6 +21,10 @@ Dependabot offers the new SHA to every project.
   `--roots <folder> ...` replaces the spec roots, for example with one OpenSpec change's specs.
   A section or key the gates don't know, or a value of the wrong type, stops every gate. A design folder must
   exist, except `docs/designs`.
+- **Specs stay checked:** on a pull request the action passes `--base origin/<base branch>`. `rtm` then fails when a
+  requirement that the base's spec roots find in the current files is not in this run's roots, or when the base has
+  roots and this run has none. It also fails when git can't read that branch or its settings file is damaged. To do
+  the same locally, fetch first and add `--base origin/main`. The other gates ignore the option.
 - **Specs:** `lint` and `rtm` fail when a spec root holds no `spec.md`, or when they read nothing in one of those files.
 - **Result files:** before it runs the test command, `test` deletes the JUnit files that match
   `[tests] junit`, tracked ones too. `git restore` brings back only what git has, so other files cannot be
