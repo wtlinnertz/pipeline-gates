@@ -13,6 +13,7 @@ import xml.etree.ElementTree as ET
 from collections import defaultdict
 from dataclasses import dataclass, field
 
+from .config import base_roots
 from .programs import find_program
 from .reqs import ID_RE, Requirement, normalize_id
 from .results import JUNIT_ROOTS, matching_files, read_cases
@@ -81,11 +82,31 @@ def parse_git_log(log: str) -> dict[str, list[str]]:
     return refs
 
 
-def read_git_log(repo: str = ".") -> str:
+def _find_git() -> str:
     git = find_program("git")
     if not git:
         raise RuntimeError("git not found in a PATH folder outside this repo. "
                            "Install Git, and check that its folder is on PATH.")
+    return git
+
+
+def read_base_roots(base: str, config: str) -> list[str]:
+    """The spec roots in the settings file at the git ref `base`, or none if it has no such file."""
+    git = _find_git()
+
+    def read(*args: str) -> bytes:
+        result = subprocess.run([git, *args], capture_output=True)
+        if result.returncode != 0:
+            raise RuntimeError(f"git can't read the base '{base}': {result.stderr.decode('utf-8', 'replace').strip()}. "
+                               "In CI, set fetch-depth: 0 on the checkout, so that it holds the base branch.")
+        return result.stdout
+
+    entry = read("ls-tree", base, "--", config).split()  # mode, type, object ID, path
+    return base_roots(read("cat-file", "blob", entry[2].decode("ascii")), f"{config} at {base}") if entry else []
+
+
+def read_git_log(repo: str = ".") -> str:
+    git = _find_git()
     result = subprocess.run(
         [git, "-C", repo, "log", f"--format=%H{_FLD}%B{_REC}"], capture_output=True, text=True
     )

@@ -25,8 +25,11 @@ runs:
         GATE: ${{ inputs.gate }}
         OUT: ${{ inputs.out }}
         REQUIRE_COMMITS: ${{ inputs.require-commits }}
+        BASE_REF: ${{ github.base_ref }}
       run: |
         set -euo pipefail
         args=("$GATE" --out "$OUT")
         if [ "$REQUIRE_COMMITS" = "true" ]; then args+=(--require-commits); fi
+        # On a pull request, rtm also checks that no spec was dropped since the base branch.
+        if [ -n "$BASE_REF" ]; then args+=(--base "refs/remotes/origin/$BASE_REF"); fi
         python -P -m pipeline_gates "${args[@]}"
