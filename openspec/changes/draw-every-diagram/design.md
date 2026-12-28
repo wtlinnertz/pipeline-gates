@@ -10,7 +10,7 @@ when its name ends in `.md` or `.markdown` in lowercase, and takes any other fil
 
 ## Goals / Non-Goals
 
-**Goals:** a pass means that every block the gate counted was drawn.
+**Goals:** a pass means that mermaid-cli passed over none of the blocks that the gate counted.
 
 **Non-Goals:** a Markdown parser, a check of how a diagram looks, a change to how the renderer is found or started.
 
@@ -20,7 +20,7 @@ when its name ends in `.md` or `.markdown` in lowercase, and takes any other fil
   counts more loosely and looks at what was written. The renderer's log text also has a number, but its wording is no contract.
 - **The gate's pattern is at least as wide as the renderer's.** Each match of the renderer starts on a line that the gate
   counts too. Its opening ends in a line end, so one line holds no two of them, and the gate counts a line once. So the renderer can never draw more than the gate counts, and equal
-  numbers mean that every block was drawn. Whoever narrows the pattern must keep that.
+  numbers mean that no block was passed over. Whoever narrows the pattern must keep that.
 - **A temporary folder for each document.** It starts empty, so an SVG in it belongs to that document.
 - **A copy only where the renderer needs one.** A document whose Markdown ending the renderer doesn't know is copied, byte for
   byte, to a `.md` file in that folder. Every other document is still read in place, so the renderer's messages stay
@@ -38,7 +38,8 @@ when its name ends in `.md` or `.markdown` in lowercase, and takes any other fil
   A diagram that nobody drew isn't.
 - [A later mermaid-cli could name its files differently] → Then nothing is counted as drawn and the gate fails, so nobody
   misses it.
-- [`.markdown` and `.mdx` files must now be UTF-8] → The gate already asks that of `.md` files.
+- [`.markdown` and `.mdx` files must now be UTF-8] → The gate already asks that of `.md` files,
+  and its message now names the file.
 
 ## Migration Plan
 

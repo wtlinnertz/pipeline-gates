@@ -23,6 +23,10 @@ Source: `src/pipeline_gates/mermaid.py` (`design_docs`, `check`)
 - **WHEN** a file ends in `.mmd` or `.mermaid`
 - **THEN** it counts as one diagram, whatever it holds
 
+#### Scenario: Not UTF-8
+- **WHEN** a file with a Markdown ending isn't UTF-8
+- **THEN** the gate names the file, asks for UTF-8 and exits 1
+
 ### Requirement: REQ-533 Nothing to render
 IF no design folder holds a diagram and no folder other than docs/designs is missing, THEN THE mermaid gate SHALL print SKIPPED, say that it found no diagram, name the design folders and exit 0. WHEN it found diagrams and every one is drawn, it SHALL print OK with their number.
 

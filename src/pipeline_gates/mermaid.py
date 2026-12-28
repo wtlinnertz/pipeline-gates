@@ -15,7 +15,7 @@ from .programs import find_program
 _MAY_BE_MISSING = "docs/designs"  # the project template names it before a project has one
 _MARKDOWN = (".md", ".markdown", ".mdx")
 # The start of a block. Keep it at least as wide as mermaid-cli's own pattern, [`:]{3}mermaid with only blanks
-# after it: then mermaid-cli never draws more than this counts, and equal counts mean that every block was drawn.
+# after it: then mermaid-cli never draws more than this counts, and equal counts mean that it passed over no block.
 _BLOCK = re.compile(r"[`~:]{3}[^\w\n]*mermaid\b[^`\n]*$", re.IGNORECASE | re.MULTILINE)
 
 
@@ -31,7 +31,10 @@ def design_docs(dirs: list[str]) -> dict[Path, list[int]]:
             if name.endswith((".mmd", ".mermaid")):  # one whole diagram
                 found[p] = [1]
             elif name.endswith(_MARKDOWN):
-                text = p.read_text(encoding="utf-8")
+                try:
+                    text = p.read_text(encoding="utf-8")
+                except UnicodeDecodeError:
+                    raise ValueError(f"{p} is not UTF-8. Save it as UTF-8.") from None
                 if lines := [text.count("\n", 0, m.start()) + 1 for m in _BLOCK.finditer(text)]:
                     found[p] = lines
     return found

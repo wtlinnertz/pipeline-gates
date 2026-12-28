@@ -1113,6 +1113,7 @@ class Mermaid(Base):
                 "a space": "``` mermaid\ngraph TD; A-->B\n```\n",
                 "a capital letter": "```Mermaid\ngraph TD; A-->B\n```\n",
                 "braces": "```{mermaid}\ngraph TD; A-->B\n```\n",
+                "braces and a dot": "``` {.mermaid}\ngraph TD; A-->B\n```\n",
                 "a title": "```mermaid title=\"Orders\"\ngraph TD; A-->B\n```\n",
                 "text after the closing fence": "```mermaid\ngraph TD; A-->B\n``` as agreed\n",
                 "never closed": "```mermaid\ngraph TD; A-->B\n",
@@ -1131,6 +1132,24 @@ class Mermaid(Base):
             with self.subTest(fence):
                 self.assert_undrawn(self.draw({"a.md": f"{fence}mermaid\ngraph TD; A-->B\n```\n{self.QUOTED}"}),
                                     "a.md", "1 of 2", "1, 4")
+
+    def test_REQ_600_more_diagrams_than_blocks_fails(self):
+        real = fake_mmdc
+
+        def one_more(command, **_):
+            Path(command[command.index("-o") + 1]).with_name("extra.svg").write_text("<svg/>")
+            return real(command)
+
+        with mock.patch(f"{__name__}.fake_mmdc", one_more):
+            self.assert_undrawn(self.draw({"a.md": self.GOOD}), "a.md", "2 of 1", "1")
+
+    def test_REQ_532_a_document_that_is_not_utf_8_is_named(self):
+        for ending in self.MARKDOWN:
+            with self.subTest(ending):
+                self.draw({})
+                write(self.tmp, f"docs/designs/a{ending}", "").write_bytes(b"caf\xe9\n")
+                self.assertEqual(self.gates("mermaid"), (1, "",
+                                 f"pipeline-gates: {Path('docs/designs') / f'a{ending}'} is not UTF-8. Save it as UTF-8.\n"))
 
     def test_REQ_600_a_block_swallowed_by_an_unclosed_one_is_reported(self):
         self.assert_undrawn(self.draw({"a.md": f"```mermaid\ngraph TD; C-->D\n\n{self.GOOD}"}), "a.md", "1 of 2", "1, 4")
