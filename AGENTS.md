@@ -47,6 +47,18 @@ Name the requirements a commit implements in one line of its message, with full 
   branch, not the description.
 - End the pull request description with the same line. The squash merge copies it to `main`.
 
+## Pushing a finished change
+
+For the owner's Claude sessions. The owner approved this in advance on 2026-12-27. Once an OpenSpec change is
+reviewed by a fresh agent that didn't write it, fixed and archived, push its branch and open its pull request
+without asking again, unless told to stop first. Use the kit's
+`setup/Complete-Phase.ps1 -Change <name> -Path <this repo>`, which does both with Claude's own GitHub login.
+Never type `git push` for such a change. If the script refuses, stop and show the owner what it printed.
+
+This doesn't cover a change to a file that `.github/CODEOWNERS` lists on a line other than `*`. Check that and
+the review yourself first, because the script doesn't check either one in full. It covers no merge, tag or
+release either. Those stay with the owner.
+
 ## Ask before deciding
 
 Stop and ask the owner, with a recommendation and what the other choice costs, before you:
