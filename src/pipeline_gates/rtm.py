@@ -9,14 +9,13 @@ from __future__ import annotations
 
 import re
 import subprocess
-import xml.etree.ElementTree as ET
 from collections import defaultdict
 from dataclasses import dataclass, field
 
 from .config import base_roots
 from .programs import find_program
 from .reqs import ID_RE, Requirement, normalize_id
-from .results import JUNIT_ROOTS, matching_files, read_cases
+from .results import is_regular, matching_files, read_cases, read_result
 
 _REC, _FLD = "\x1e", "\x1f"
 
@@ -38,7 +37,7 @@ def _ids_in(text: str) -> set[str]:
 
 
 def read_junit(patterns: list[str]) -> dict[str, Coverage]:
-    files = matching_files(patterns)
+    files = [f for f in matching_files(patterns) if is_regular(f)]
     if not files:
         raise FileNotFoundError(
             f"No JUnit XML found at {patterns}. Run the tests first (pipeline-gates test), "
@@ -46,11 +45,8 @@ def read_junit(patterns: list[str]) -> dict[str, Coverage]:
         )
     cov: dict[str, Coverage] = defaultdict(Coverage)
     for f in files:
-        try:
-            root = ET.parse(f).getroot()
-        except ET.ParseError as e:
-            raise ValueError(f"{f} is not valid JUnit XML: {e}") from e
-        if root.tag not in JUNIT_ROOTS:
+        root = read_result(f)
+        if root is None:
             continue
         for classname, name, outcome in read_cases(root, f):
             label = f"{classname}::{name}".strip(":")
