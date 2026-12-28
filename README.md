@@ -27,9 +27,9 @@ Dependabot offers the new SHA to every project.
   the same locally, fetch first and add `--base origin/main`. The other gates ignore the option.
 - **Specs:** `lint` and `rtm` fail when a spec root holds no `spec.md`, or when they read nothing in one of those files.
   A requirement is a list item that starts with its ID or a `### Requirement:` heading with an ID, and nothing in a fenced code
-  block is one. `lint` fails on an ID that a spec names and no spec defines, in any layout and also in a code block, and
-  on a `Requirement:` heading that gave no requirement. With `--roots`, the IDs in the configured roots count as defined.
-  It also fails on a statement that nobody filled in: a system, response or clause that is only a placeholder, or an
+  block is one. `lint` fails on a mistyped ID such as `REQ-01` or `req 1`, on an ID that a spec names and no spec defines, and
+  on a `Requirement:` heading that gave no requirement. It finds IDs in any layout and also in a code block. With
+  `--roots`, the IDs in the configured roots count as defined. It also fails on a statement that nobody filled in: a system, response or clause that is only a placeholder, or an
   open `TBD`, `TBC` or `NEEDS CLARIFICATION`.
 - **Result files:** before it runs the test command, `test` deletes the JUnit files that match
   `[tests] junit`, tracked ones too. `git restore` brings back only what git has, so other files cannot be

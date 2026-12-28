@@ -2070,7 +2070,7 @@ class ReadOrReported(Base):
         self.assertTrue(read and reported)
 
     def test_REQ_590_what_is_not_an_unread_id(self):
-        for more in ("as `test_REQ_009_x` shows", "test_req_009", "test__REQ_009", "REQ009x", "xREQ-009", "REQ0091", "a REQ",
+        for more in ("as `test_REQ_009_x` shows", "test_req_009", "test__REQ_009", "xREQ-009", "a REQ",
                      "see req 001, REQ_001, **REQ001**, [REQ-001](#req-001-a), __REQ-001__ and ___REQ-001___"):
             with self.subTest(more):
                 self.assertEqual(self.lint(f"{self.A}\n{more}\n"), self.CLEAN)
@@ -2081,6 +2081,45 @@ class ReadOrReported(Base):
                 code, _, err = self.lint(f"{self.A}\nSee {word}.\n")
                 self.assertEqual((code, err.count("lint: ")), (1, 2), err)  # the word, then FAILED
                 self.assertIn(f"{self.SPEC}:3: '{word}' is not a valid ID", err)
+
+    def assert_malformed(self, word: str, around: str = "See {}."):
+        code, _, err = self.lint(f"{self.A}\n{around.format(word)}\n")
+        self.assertEqual((code, err.count("lint: ")), (1, 2), err)  # the word, then FAILED
+        self.assertIn(f"{self.SPEC}:3: '{word}' is not a valid ID. Use REQ-ddd or REQ-SEC-ddd", err)
+
+    def test_REQ_504_the_wrong_number_of_digits_is_reported_however_it_is_typed(self):
+        for prefix, join, number in itertools.product(
+                ("REQ", "req", "Req", "REQ SEC", "req sec"),
+                ("-", "_", " ", "", "--", " - ", "\u2011", "\u2013", "\u2212", "\u00a0", "\\-", "-**"),
+                ("7", "01", "0022", "0091", "002a", "009x", "01a", "0001a", "7B2")):
+            with self.subTest(prefix=prefix, join=join, number=number):
+                self.assert_malformed(prefix.replace(" ", join) + join + number)
+
+    def test_REQ_504_another_family_is_reported_in_any_letter_case(self):
+        for word in ("req-perf-001", "req_perf_001", "Req-Perf-1", "req-perf001", "req-perf-ui-01", "req_v2", "req-perf-001-a",
+                     "req-secret-001", "REQ-PERF-001", "REQ-PERF", "REQ_abc", "REQ-001-x", "REQ-SEC001"):
+            with self.subTest(word):
+                self.assert_malformed(word)
+
+    def test_REQ_504_a_malformed_id_is_found_whatever_stands_around_it(self):
+        for around in ("- {}: THE system SHALL do B.", "- **{}**: x", "- __{}__: x", "_{}_", "`{}`", "[{}]", "| {} | x |",
+                       "> {}", "### {} x", "```\n{}".replace("\n", " "), "x/{}/y", "{}, and more"):
+            for word in ("req-01", "REQ0022", "req-perf-01"):
+                with self.subTest(around, word=word):
+                    self.assert_malformed(word, around)
+
+    def test_REQ_504_REQ_590_three_digits_in_another_form_are_not_malformed(self):
+        for typed in ("REQ-{}", "req-{}", "REQ{}", "req{}", "REQ_{}", "Req {}", "REQ\u2013{}", "req-{}-order-2", "(#req-{}-a)",
+                      "REQ {}, 2 and 3"):
+            with self.subTest(typed):
+                self.assertEqual(self.lint(f"{self.A}\nSee {typed.format('001')}.\n"), self.CLEAN)
+                self.assert_unread(f"{self.A}\nSee {typed.format('009')}.\n", f"{self.SPEC}:3")
+
+    def test_REQ_504_words_that_are_not_ids_are_left_alone(self):
+        for more in ("req-id", "req_body", "req-sec", "request", "required", "requests 10", "REQUEST-01", "prereq-01", "a req",
+                     "req: 5", "req, 10", "req (10)", "test_REQ_01_x", "test_req_perf_1", "test__REQ_01", "Refs: REQ-", "REQ- x"):
+            with self.subTest(more):
+                self.assertEqual(self.lint(f"{self.A}\n{more}\n"), self.CLEAN)
 
     def test_REQ_590_the_configured_roots_count_with_the_roots_option(self):
         self.lint(self.A)
