@@ -32,6 +32,8 @@ to `parse_git_log`, which returns the commits for each ID.
   when they hold a file.
 - **`--no-show-signature` on the call.** With `log.showSignature` set, git writes lines of its own before a commit's
   record, and its ID can't be matched with its children's parent.
+- **The log is read as UTF-8**, which is what git writes unless it is set to something else. Python's default on Windows
+  can be a code page that can't read every message. A byte that isn't UTF-8 becomes a replacement character.
 - **Each record from git ends in NUL (`-z`).** A commit message can't hold that character, so the hash, tree and parents
   always come from git itself. `read_git_log` then writes the records that count in the format `parse_git_log` reads.
 

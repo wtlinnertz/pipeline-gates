@@ -24,7 +24,9 @@ passes from the start is shown to fail once with the code broken on purpose.
 - [x] 3.3 Compare trees in `read_git_log`. Verify the `Traceability` and `Cli` tests pass.
 - [x] 3.4 Update the paragraph on coverage and commits in `README.md` for the three rules. Verify by reading it against the spec delta.
 
+- [x] 3.5 Add a test with a curly quote in a commit message, which fails on Windows first, and read the log as UTF-8. Verify the `Cli` tests pass.
+
 ## 4. All gates
 
-- [ ] 4.1 Run the whole suite on Windows. Verify nothing fails.
-- [ ] 4.2 With the work committed, run `lint --roots openspec/changes/count-only-real-claims/specs`, then `all --require-commits` as `AGENTS.md` says, once with this branch's `src` and `--base origin/main`, and once with the pinned release. Verify all exit 0.
+- [x] 4.1 Run the whole suite on Windows. Verify nothing fails.
+- [x] 4.2 With the work committed, run `lint --roots openspec/changes/count-only-real-claims/specs`, then `all --require-commits` as `AGENTS.md` says, once with this branch's `src` and `--base origin/main`, and once with the pinned release. Verify all exit 0.

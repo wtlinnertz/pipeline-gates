@@ -122,7 +122,7 @@ def read_git_log(repo: str = ".") -> str:
     # -z: a record ends in NUL, which a message can't hold. A shown signature would come before the hash.
     result = subprocess.run(
         [git, "-C", repo, "log", "-z", "--no-show-signature", f"--format=%H{_FLD}%T{_FLD}%P{_FLD}%B"],
-        capture_output=True, text=True
+        capture_output=True, encoding="utf-8", errors="replace"
     )
     if result.returncode != 0:
         raise RuntimeError(f"git log failed in '{repo}': {result.stderr.strip()}")

@@ -52,6 +52,10 @@ Source: `src/pipeline_gates/rtm.py` (`read_git_log`, `parse_git_log`)
 - **WHEN** a Refs line also holds another word, a full stop, an issue number or a malformed ID
 - **THEN** no commit is recorded for any ID on that line, and the message's other Refs lines still count
 
+#### Scenario: Any character
+- **WHEN** a message holds a character outside the system's code page and a Refs line that counts
+- **THEN** its IDs record the commit
+
 ### Requirement: REQ-527 Wrapped Refs lists
 WHEN a Refs line that counts ends with a comma, THE rtm gate SHALL read the next line, and each one after a line that ends with a comma, as part of the same list, but SHALL record no ID from a line that holds anything but such IDs or from the lines after it in that list.
 

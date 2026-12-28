@@ -1322,6 +1322,13 @@ class Cli(Base):
         self.git("commit", "-q", "--allow-empty", "-m", "chore: b\x1eb\x1fb\x1fb\x1fb\n\nRefs: REQ-002\x1e")
         self.assertEqual(self.commit_status(), self.NO)
 
+    def test_REQ_526_a_message_can_hold_any_character(self):
+        self.make_repo("[]", "")
+        write(self.tmp, "b.txt", "b")
+        self.git("add", "b.txt")
+        self.git("commit", "-q", "-m", "chore: \u201cb\u201d\n\nRefs: REQ-002")  # no such byte in cp1252 on Windows
+        self.assertEqual(self.commit_status(), self.YES)
+
     def test_REQ_507_REQ_517_REQ_518_all_skips_cleanly_before_specs_are_switched_on(self):
         self.make_repo("[]", "")
         with cwd(self.tmp):

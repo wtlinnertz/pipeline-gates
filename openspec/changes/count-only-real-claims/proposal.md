@@ -12,7 +12,8 @@ count an ID only where someone put it to make that claim. Three rules get strict
   end is fine and continues the list on the next line, which follows the same rule.
 - A commit counts only if it changes a file. A merge is compared with its first parent.
 
-With `--require-commits`, the message for a requirement without a commit now says all this.
+With `--require-commits`, the message for a requirement without a commit now says all this. `rtm` on Windows also no
+longer stops on a commit message with a character outside the system's code page, such as a curly quote.
 
 Read this list before you upgrade. These can start to fail:
 
@@ -37,6 +38,7 @@ ID that no spec defines. `test` still stops on the failed test.
   requirement IDs, commas and spaces. The lines of the list before it still count.
 - **BREAKING**: `rtm` records no ID for a commit whose files are the same as its first parent's.
 - The NO COMMIT message says what a commit needs to count.
+- `rtm` reads commit messages as UTF-8 on every system.
 
 Not in this change: a version bump, a release, any pin.
 
