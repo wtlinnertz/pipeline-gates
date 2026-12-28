@@ -12,6 +12,8 @@ from pathlib import Path
 from .programs import _repo_root
 
 JUNIT_ROOTS = ("testsuite", "testsuites")
+# NUnit 3, NUnit 2 (Pester writes it too), xUnit.net, TestNG and Visual Studio's TRX
+_OTHER_RESULT_ROOTS = ("test-run", "test-results", "assemblies", "testng-results", "TestRun")
 _NOT_RUN = ("notrun", "disabled")  # GoogleTest and CTest write only this status for a disabled test
 _FAILED = ("fail", "failed")
 
@@ -25,9 +27,10 @@ def is_regular(path: str) -> bool:
 
 
 def read_result(path: str) -> ET.Element | None:
-    """The root of a JUnit result file, or None for any other match.
+    """The root of a JUnit result file, or None for a match that holds no test results.
 
-    ValueError if a regular file cannot be read as XML, OSError if it cannot be opened.
+    ValueError if a regular file cannot be read as XML or holds results in another format, OSError if it cannot be
+    opened.
     """
     if not is_regular(path):  # never open a folder, pipe or device
         return None
@@ -37,6 +40,11 @@ def read_result(path: str) -> ET.Element | None:
         raise ValueError(f"{path} can't be read as XML: {e}. If it is an old result, delete it. "
                          "If the test command wrote it, look for a crash there. "
                          "If it is something else, make [tests] junit match only result files.") from e
+    name = root.tag.rpartition("}")[2]  # without the XML namespace, which TRX has
+    if name in _OTHER_RESULT_ROOTS:
+        raise ValueError(f"{path} holds test results in another format (its XML root is <{name}>), and the gates read "
+                         "only JUnit XML. Make the test command write JUnit XML there. If the same tests are in a JUnit "
+                         "file too, make [tests] junit leave it out. If it is an old result, delete it.")
     return root if root.tag in JUNIT_ROOTS else None
 
 

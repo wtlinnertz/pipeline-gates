@@ -75,6 +75,14 @@ UNREADABLE = {
     "unknown-encoding": '<?xml version="1.0" encoding="nope"?><testsuite/>',
     "multi-byte": '<?xml version="1.0" encoding="shift_jis"?><testsuite/>',
 }
+# The least that each format holds for one failed test, by its XML root.
+OTHER_FORMATS = {
+    "test-run": '<test-run result="Failed" failed="1"><test-case name="REQ-001 a" result="Failed"/></test-run>',
+    "test-results": '<test-results failures="1"><test-case name="REQ-001 a" success="False"/></test-results>',
+    "assemblies": '<assemblies><assembly failed="1"><collection><test name="REQ-001 a" result="Fail"/></collection></assembly></assemblies>',
+    "testng-results": '<testng-results failed="1"><suite><test-method name="REQ-001 a" status="FAIL"/></suite></testng-results>',
+    "TestRun": '<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><ResultSummary outcome="Failed"/></TestRun>',
+}
 ADVICE = ("If it is an old result, delete it", "If the test command wrote it, look for a crash there",
           "make [tests] junit match only result files")
 
@@ -938,6 +946,86 @@ class CleanStart(Base):
         self.assertIn("[tests] junit has no pattern", err)
         self.assertNotIn("no test passed", err)
 
+    # every pattern must find a test case
+
+    NO_TEST = "<testsuites><testsuite name='s' tests='0'/></testsuites>"
+
+    def test_REQ_610_only_a_pattern_whose_results_hold_no_test_case_is_named(self):
+        for name, text in (("root-only", "<testsuites/>"), ("empty-suite", self.NO_TEST)):
+            with self.subTest(name):
+                self.fresh(name)
+                self.refused(self.run_test("r/*.xml", "other/*.xml", more={"other/x.xml": text, "other/y.xml": text}),
+                             ("no test case in the result files that match other/*.xml.", "Look for a test suite that found no tests",
+                              "take a suite that has none out of [tests] junit"),
+                             ("match r/*.xml", "no test passed", "no JUnit result file matches"))
+
+    def test_REQ_610_every_pattern_whose_results_hold_no_test_case_is_named(self):
+        self.refused(self.run_test("r/*.xml", "b/*.xml", "c/*.xml", more={"b/x.xml": self.NO_TEST, "c/x.xml": self.NO_TEST}),
+                     ("no test case in the result files that match b/*.xml, c/*.xml.",))
+
+    def test_REQ_610_one_test_case_is_enough_for_a_pattern(self):
+        for name, more in (("skipped", {"other/x.xml": junit([("a", "skip")])}),
+                           ("in-another-file", {"other/x.xml": self.NO_TEST, "other/y.xml": self.RESULT})):
+            with self.subTest(name):
+                self.fresh(name)
+                code, _, err = self.run_test("r/*.xml", "other/*.xml", more=more)
+                self.assertEqual((code, err), (0, ""))
+
+    def test_REQ_610_a_suite_that_holds_no_test_case_is_named_beside_other_problems(self):
+        for name, patterns, text, says in (("failed", (), self.FAILED, "test_REQ_002_b"),
+                                           ("no-result", ("none/*.xml",), self.RESULT, "no JUnit result file matches none/*.xml."),
+                                           ("skipped", (), junit([("a", "skip")]), "no test passed in")):
+            with self.subTest(name):
+                self.fresh(name)
+                self.refused(self.run_test("r/*.xml", "other/*.xml", *patterns, text=text, more={"other/x.xml": self.NO_TEST}),
+                             ("no test case in the result files that match other/*.xml.", says))
+
+    def test_REQ_610_a_file_that_was_already_refused_is_not_reported_twice(self):
+        for name, more, says in (("crashed", {"other/x.xml": "<testsuite><error/></testsuite>"}, "outside any test case"),
+                                 ("unreadable", {"other/x.xml": "", "other/y.xml": self.NO_TEST}, "can't be read as XML"),
+                                 ("another-format", {"other/x.xml": OTHER_FORMATS["test-run"], "other/y.xml": self.NO_TEST},
+                                  "holds test results in another format")):
+            with self.subTest(name):
+                self.fresh(name)
+                self.refused(self.run_test("r/*.xml", "other/*.xml", more=more), (says,), ("no test case in",))
+
+    def test_REQ_561_REQ_610_without_any_test_case_the_gate_says_only_that_no_test_passed(self):
+        self.refused(self.run_test("r/*.xml", "other/*.xml", text=self.NO_TEST, more={"other/x.xml": self.NO_TEST}),
+                     ("no test passed in",), ("no test case in",))
+
+    # every match must be in a format that the gates read
+
+    def test_REQ_611_a_result_file_in_another_format_is_named(self):
+        for root, text in OTHER_FORMATS.items():
+            with self.subTest(root):
+                self.fresh(root)
+                self.refused(self.run_test(more={"r/odd.xml": text}),
+                             ("odd.xml holds test results in another format", f"<{root}>", "write JUnit XML",
+                              "make [tests] junit leave it out", "If it is an old result, delete it"),
+                             ("new.xml", "Traceback"))
+
+    def test_REQ_611_passed_tests_in_another_format_are_refused_too(self):
+        self.refused(self.run_test(more={"r/odd.xml": '<test-run result="Passed" failed="0"/>'}),
+                     ("odd.xml holds test results in another format",))
+
+    def test_REQ_611_only_a_result_in_another_format(self):
+        self.refused(self.run_test("r/*.xml", "other/*.xml", text=OTHER_FORMATS["test-run"]),
+                     ("new.xml holds test results in another format",), ("no JUnit result file matches", "no test passed"))
+
+    def test_REQ_560_REQ_611_a_failed_test_is_named_beside_a_result_in_another_format(self):
+        self.refused(self.run_test(text=self.FAILED, more={"r/odd.xml": OTHER_FORMATS["test-run"]}),
+                     ("odd.xml holds test results in another format", "test_REQ_002_b"))
+
+    def test_REQ_556_REQ_611_an_old_result_in_another_format_is_left_and_named(self):
+        self.file(self.repo / "r/old.xml", OTHER_FORMATS["test-run"])
+        self.refused(self.run_test(), ("old.xml holds test results in another format",))
+        self.untouched()
+
+    def test_REQ_515_REQ_611_a_failing_command_keeps_its_status_beside_a_result_in_another_format(self):
+        code, _, err = self.run_test(more={"r/odd.xml": OTHER_FORMATS["test-run"]}, status=3)
+        self.assertEqual(code, 3, err)
+        self.assertNotIn("odd.xml", err)
+
     # every match must be readable
 
     def test_REQ_570_an_unreadable_file_beside_a_good_one_is_named(self):
@@ -1662,6 +1750,31 @@ class Cli(Base):
                 self.assertEqual(code, 1)
                 for words in ("odd.xml can't be read as XML", *ADVICE):
                     self.assertIn(words, err)
+
+    def test_REQ_612_a_result_file_in_another_format_is_named(self):
+        self.spec("- REQ-001: THE system SHALL do A.\n")
+        self.results(("test_REQ_001_a", "pass"))
+        for root, text in OTHER_FORMATS.items():
+            with self.subTest(root):
+                write(self.tmp, "test-results/odd.xml", text)
+                code, _, err = self.gates("rtm")
+                self.assertEqual(code, 1)
+                for words in ("odd.xml holds test results in another format", f"<{root}>", "write JUnit XML",
+                              "make [tests] junit leave it out", "If it is an old result, delete it"):
+                    self.assertIn(words, err)
+                self.assertFalse((self.tmp / "rtm.md").exists())
+
+    def test_REQ_612_passed_tests_in_another_format_are_refused_also_as_the_only_result(self):
+        self.spec("- REQ-001: THE system SHALL do A.\n")
+        write(self.tmp, "test-results/odd.xml", '<test-run result="Passed" failed="0"/>')
+        for name in ("only", "beside"):
+            with self.subTest(name):
+                if name == "beside":
+                    self.results(("test_REQ_001_a", "pass"))
+                code, _, err = self.gates("rtm")
+                self.assertEqual(code, 1)
+                self.assertIn("odd.xml holds test results in another format", err)
+                self.assertNotIn("Run the tests first", err)
 
     def test_REQ_522_a_folder_beside_a_result_file_is_left_out(self):
         self.spec("- REQ-001: THE system SHALL do A.\n")
