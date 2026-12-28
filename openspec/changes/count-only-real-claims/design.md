@@ -33,8 +33,7 @@ to `parse_git_log`, which returns the commits for each ID.
 - **`--no-show-signature` on the call.** With `log.showSignature` set, git writes lines of its own before a commit's
   record, and its ID can't be matched with its children's parent.
 - **Each record from git ends in NUL (`-z`).** A commit message can't hold that character, so the hash, tree and parents
-  always come from git itself. `read_git_log` then writes the records that count in the format `parse_git_log` reads. The
-  record mark inside a message becomes a line break, which is how `splitlines` already treats it.
+  always come from git itself. `read_git_log` then writes the records that count in the format `parse_git_log` reads.
 
 ## Risks / Trade-offs
 
