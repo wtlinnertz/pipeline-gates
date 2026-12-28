@@ -36,8 +36,8 @@ _START = r"(?<![^\W_])(?<![^\W_]_)(?<![^\W_]__)"
 _NAMED_ID = re.compile(rf"{_START}REQ{_GAP}(SEC{_GAP})?(\d{{3}})(?!_*[^\W_])", re.IGNORECASE)
 # A word meant as an ID that isn't one: a wrong number, another family with a digit, or in capitals anything else.
 _MALFORMED = re.compile(
-    rf"{_START}(?:(?i:REQ{_GAP}(?:SEC{_GAP})?(?!\d{{3}}(?![A-Za-z0-9]))\d|REQ[-_](?!SEC[-_]*\d)[A-Z][-\w]*?\d)"
-    r"|REQ[-_](?!(?:SEC[-_])?\d{3}(?![-_]?[A-Za-z0-9]))[A-Za-z0-9])[A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*"
+    rf"{_START}(?:(?i:REQ{_GAP}(?:SEC{_GAP})?(?!\d{{3}}(?![^\W_]))\d|REQ[-_](?!SEC[-_]*\d)[A-Z][-\w]*?\d)"
+    r"|REQ[-_](?!(?:SEC[-_])?\d{3}(?![-_]?[A-Za-z0-9]))[A-Za-z0-9])[^\W_]*(?:[-_][^\W_]+)*"
 )
 
 _FENCE = re.compile(r"\s*(?:(?:[-*+]|\d+[.)])\s+)*(`{3,}(?!.*`)|~{3,})")

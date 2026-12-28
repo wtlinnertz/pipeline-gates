@@ -14,5 +14,5 @@ broken on purpose.
 
 ## 2. All gates
 
-- [ ] 2.1 Run the whole suite on Windows. Verify nothing fails.
-- [ ] 2.2 With the work committed, run `all --require-commits --base origin/main` with `PYTHONPATH` on this branch's `src` in place of the pinned release. Verify it exits 0.
+- [x] 2.1 Run the whole suite on Windows. Verify nothing fails.
+- [x] 2.2 With the work committed, run `all --require-commits --base origin/main` with `PYTHONPATH` on this branch's `src` in place of the pinned release. Verify it exits 0.

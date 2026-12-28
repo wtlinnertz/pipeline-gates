@@ -2091,7 +2091,7 @@ class ReadOrReported(Base):
         for prefix, join, number in itertools.product(
                 ("REQ", "req", "Req", "REQ SEC", "req sec"),
                 ("-", "_", " ", "", "--", " - ", "\u2011", "\u2013", "\u2212", "\u00a0", "\\-", "-**"),
-                ("7", "01", "0022", "0091", "002a", "009x", "01a", "0001a", "7B2")):
+                ("7", "01", "0022", "0091", "002a", "009x", "01a", "0001a", "7B2", "009\u00e9", "01\u00e9a", "009\u306f")):
             with self.subTest(prefix=prefix, join=join, number=number):
                 self.assert_malformed(prefix.replace(" ", join) + join + number)
 

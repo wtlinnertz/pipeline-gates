@@ -9,7 +9,7 @@ dash, an underscore, a space or nothing between its parts, and prints the word a
 It reports three kinds of word:
 
 - `REQ` and a number that hasn't three digits, or that runs on into letters: `REQ01`, `req-0022`, `REQ 7`, `req-002a`.
-  The same goes with `SEC` between them.
+  The same goes with `SEC` between them. A letter in any script counts, so put a space between an ID and Japanese text.
 - `REQ`, a hyphen or underscore and another family with a digit in or after it, such as `req-perf-001`. In lowercase that
   includes a name such as `req_v2`.
 - what it reported before, such as `REQ-PERF-001` or `REQ-abc`.
@@ -23,8 +23,9 @@ give the variable another name.
 
 ## What Changes
 
-- **BREAKING**: `lint` fails on a word that is meant as a requirement ID and has the wrong number of digits, letters
-  after its number or another family, in any letter case and with any separator that `lint` knows.
+- **BREAKING**: `lint` fails on a word that is meant as a requirement ID and has the wrong number of digits or letters
+  after its number, in any letter case and with any separator that `lint` knows. The same goes for another family with a
+  digit, after a hyphen or underscore.
 - One word gives one message, the same as today: the file, the line, the word and the accepted form.
 
 Not in this change: a version bump, a release, any pin.
