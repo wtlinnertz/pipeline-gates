@@ -72,17 +72,19 @@ def run_test(cfg) -> int:
         _say("test", msg, True)
 
     results = {}
+    not_empty = set()  # files with a test case, or reported already
     for f in matching_files(cfg.junit):
         try:
             root = read_result(f)
         except ValueError as e:
             report(str(e))
+            not_empty.add(f)
             continue
         if root is not None:
             results[f] = root
     if not cfg.junit:
         report("The test command passed, but [tests] junit has no pattern. Add one that matches the JUnit XML it writes.")
-    elif not problems:  # an unreadable file may be the missing result
+    elif not problems:  # a file that was refused may be the missing result
         missing = [p for p in cfg.junit if results.keys().isdisjoint(matching_files([p]))]
         if missing:
             report(f"The test command passed, but no JUnit result file matches {', '.join(missing)}. "
@@ -92,9 +94,18 @@ def run_test(cfg) -> int:
         try:
             for case in read_cases(root, f):
                 cases.append(case)
+                not_empty.add(f)
         except ValueError as e:
             report(str(e))
+            not_empty.add(f)
             all_counted = False
+    if cases:  # without any, no test passed either, which is said below
+        matches = {p: matching_files([p]) for p in cfg.junit}
+        empty = [p for p, files in matches.items()
+                 if not results.keys().isdisjoint(files) and not_empty.isdisjoint(files)]
+        if empty:
+            report(f"The test command passed, but there is no test case in the result files that match {', '.join(empty)}. "
+                   "Look for a test suite that found no tests, or take a suite that has none out of [tests] junit.")
     failed = [f"{classname}::{name}".strip(":") for classname, name, outcome in cases if outcome == "failed"]
     if failed:
         report(f"The test command passed, but its results show failed test(s): {', '.join(failed)}. "

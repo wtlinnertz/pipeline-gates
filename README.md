@@ -39,10 +39,15 @@ Dependabot offers the new SHA to every project.
 - **Result files:** before it runs the test command, `test` deletes the JUnit files that match
   `[tests] junit`, tracked ones too. `git restore` brings back only what git has, so other files cannot be
   brought back. It deletes nothing and fails if one of them is outside the repo or behind a link. The command
-  must then write a result for every pattern, or `test` names the patterns that have none and fails. `test` and
+  must then write a result with at least one test case for every pattern, or `test` names the patterns that have none
+  and fails. A skipped test is enough. `test` and
   `rtm` also fail on a matching file that is empty, cut off or can't be read as XML for another reason. `test`
   doesn't delete such a file first, so delete it yourself if it's an old result. Point each pattern at a folder
   that holds only results.
+- **Results in another format:** `test` and `rtm` read only JUnit XML and fail on a matching result file of NUnit, xUnit.net,
+  TestNG or Visual Studio (TRX), whether its tests passed or not. Make the tool write JUnit XML. If it writes both and
+  the JUnit files hold the same tests, narrow the pattern to those, such as `target/surefire-reports/TEST-*.xml` for Maven
+  with TestNG. `test` doesn't delete such a file first either. Other XML, such as a coverage report, is left out.
 - **Results that fail `test`, also when the command exits 0:** a failed test, an error outside any test, or no
   passed test at all. A Jest `test.todo` stops `test` and `rtm`, because Jest's reporter writes it like a passed test.
   Use `test.skip`. A tool that writes every try of a rerun test, such as `gotestsum --rerun-fails`, fails it too.
