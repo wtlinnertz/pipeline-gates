@@ -11,9 +11,9 @@ OpenSpec (after v1), ID in the heading, statement is the paragraph under it:
     ### Requirement: REQ-001 Order submission
     WHEN a user submits an order, THE system SHALL return a confirmation number.
 
-IDs are exactly REQ-ddd or REQ-SEC-ddd. Anything else that starts with REQ- or
-REQ_ (REQ-01, REQ-1000, REQ-PERF-001) is reported as malformed, so it can't slip
-past the gates unnoticed.
+IDs are exactly REQ-ddd or REQ-SEC-ddd. A word that is meant as one but has another
+number of digits or another family (REQ-01, req1000, REQ-PERF-001) is reported as
+malformed, however it is typed, so it can't slip past the gates unnoticed.
 
 Lint also reports an ID that a spec names and no spec defines, however it is typed, and a
 "Requirement:" heading without a requirement. So one in any other layout is reported, not skipped.
@@ -28,15 +28,17 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ID_RE = re.compile(r"\bREQ-(?:SEC-)?\d{3}\b")
-# Any REQ-like token, used to catch malformed IDs. Underscores allowed so
-# test-style names (REQ_001) are recognised too.
-CANDIDATE_RE = re.compile(r"\bREQ[-_][A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*")
-_VALID_TOKEN = re.compile(r"^REQ[-_](?:SEC[-_])?\d{3}$")
 
 # An ID however it is typed: any letter case, with dashes, spaces or Markdown between its parts.
 # An underscore beside it is Markdown too, unless it joins the ID to a longer word (test_REQ_001_x).
 _GAP = r"[\s_*`~\\\-\u00ad\u200b-\u2015\u2060\u2212\ufe58\ufe63\uff0d]*"
-_NAMED_ID = re.compile(rf"(?<![^\W_])(?<![^\W_]_)(?<![^\W_]__)REQ{_GAP}(SEC{_GAP})?(\d{{3}})(?!_*[^\W_])", re.IGNORECASE)
+_START = r"(?<![^\W_])(?<![^\W_]_)(?<![^\W_]__)"
+_NAMED_ID = re.compile(rf"{_START}REQ{_GAP}(SEC{_GAP})?(\d{{3}})(?!_*[^\W_])", re.IGNORECASE)
+# A word meant as an ID that isn't one: a wrong number, another family with a digit, or in capitals anything else.
+_MALFORMED = re.compile(
+    rf"{_START}(?:(?i:REQ{_GAP}(?:SEC{_GAP})?(?!\d{{3}}(?![^\W_]))\d|REQ[-_](?!SEC[-_]*\d)[A-Z][-\w]*?\d)"
+    r"|REQ[-_](?!(?:SEC[-_])?\d{3}(?![-_]?[A-Za-z0-9]))[A-Za-z0-9])[^\W_]*(?:[-_][^\W_]+)*"
+)
 
 _FENCE = re.compile(r"\s*(?:(?:[-*+]|\d+[.)])\s+)*(`{3,}(?!.*`)|~{3,})")
 _ITEM_START = re.compile(r"^\s*(?:[-*+]|\d+\.)\s")
@@ -69,10 +71,6 @@ _CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", re.DOTALL)
 def normalize_id(token: str) -> str:
     """REQ_SEC_001 -> REQ-SEC-001."""
     return token.replace("_", "-")
-
-
-def token_is_valid(token: str) -> bool:
-    return bool(_VALID_TOKEN.match(token))
 
 
 def not_filled_in(ears: re.Match) -> bool:
@@ -118,7 +116,7 @@ def _read(path: Path) -> tuple[list[str], list[str]]:
 def named_ids(path: Path) -> list[tuple[str, int]]:
     """Each ID in the file, in its usual form, and its line. A malformed word is reported already."""
     return [(f"REQ-{'SEC-' if m[1] else ''}{m[2]}", n) for n, line in enumerate(_read(path)[0], 1)
-            for m in _NAMED_ID.finditer(CANDIDATE_RE.sub(lambda t: t[0] if token_is_valid(t[0]) else ".", line))]
+            for m in _NAMED_ID.finditer(_MALFORMED.sub(".", line))]
 
 
 def requirement_headings(path: Path) -> list[int]:
@@ -143,9 +141,8 @@ def parse_file(path: Path) -> tuple[list[Requirement], list[Malformed]]:
     bad: list[Malformed] = []
 
     for n, line in enumerate(raw, 1):
-        for tok in CANDIDATE_RE.findall(line):
-            if not token_is_valid(tok):
-                bad.append(Malformed(tok, str(path), n))
+        for tok in _MALFORMED.findall(line):
+            bad.append(Malformed(tok, str(path), n))
 
     i = 0
     while i < len(lines):
