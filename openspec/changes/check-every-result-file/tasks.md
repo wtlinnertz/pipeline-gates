@@ -27,4 +27,4 @@ shown failing first, for the reason its rule names, unless the task says that it
 ## 4. All gates
 
 - [x] 4.1 Run the whole suite on Windows. Verify nothing fails.
-- [ ] 4.2 With the work committed, run `lint --roots openspec/changes/check-every-result-file/specs`, then `all --require-commits` as `AGENTS.md` says, once with this branch's `src` and `--base origin/main`, and once with the pinned release. Verify all exit 0.
+- [x] 4.2 With the work committed, run `lint --roots openspec/changes/check-every-result-file/specs`, then `all --require-commits` as `AGENTS.md` says, once with this branch's `src` and `--base origin/main`, and once with the pinned release. Verify all exit 0.
