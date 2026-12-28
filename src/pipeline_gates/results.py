@@ -71,8 +71,11 @@ def _has_jest_todo(suite: ET.Element) -> bool:
 def read_cases(root: ET.Element, path: str) -> Iterator[tuple[str, str, str]]:
     """(class name, name, outcome) of each test case; the outcome is passed, failed or skipped.
 
-    ValueError if the file shows a failure outside any test case, or a test that did not run and has no mark.
+    After the last one, ValueError if the file shows a failure outside any test case, or a test that did not run
+    and has no mark.
     """
+    for case in root.iter("testcase"):
+        yield case.get("classname", ""), case.get("name", ""), _outcome(case)
     for suite in (e for e in root.iter() if e.tag in JUNIT_ROOTS):
         if suite.find("failure") is not None or suite.find("error") is not None:
             raise ValueError(f"{path} shows a failure outside any test case. Look for a test suite that crashed.")
@@ -81,8 +84,6 @@ def read_cases(root: ET.Element, path: str) -> Iterator[tuple[str, str, str]]:
             raise ValueError(f"{path} lists more tests than it says were run, as jest-junit does for test.todo. "
                              "The gates can't tell which one did not run. "
                              "Use test.skip in place of test.todo: it is marked in the file.")
-    for case in root.iter("testcase"):
-        yield case.get("classname", ""), case.get("name", ""), _outcome(case)
 
 
 def _link_before_dot_dot(here: str, match: str) -> bool:

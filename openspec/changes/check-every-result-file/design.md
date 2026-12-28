@@ -34,10 +34,12 @@ clean start deletes.
 - **`run_test` reads every match once, before it judges anything.** It keeps the root of each result file by its path, in
   sorted order, and prints a message for each unreadable file.
 - **`run_test` prints every problem and returns 1 at the end.** The order is unreadable files, patterns without a result,
-  failed tests, no passed test. Returning at the first problem was rejected: REQ-560 and REQ-561 have no exception for the
-  two rules here, so a failed test has to be named too. Two checks are left out on purpose. Patterns without a result
-  aren't reported beside an unreadable file, which may be the missing result. "No test passed" is said only when there is
-  a result file and no failed test, as today.
+  files whose tests can't be counted (a failure outside any test case, or a Jest todo), failed tests, no passed test.
+  Returning at the first problem was rejected: REQ-560 and REQ-561 have no exception for the two rules here, so a failed
+  test has to be named too. `read_cases` now yields a file's test cases before it refuses the file, so the failed tests in
+  that file are named as well. Two checks are left out on purpose. Patterns without a result aren't reported beside an
+  unreadable file, which may be the missing result. "No test passed" is said only when there is a result file, no failed
+  test and no file that can't be counted, as today.
 - **A pattern has a result when `matching_files([pattern])` holds one of those paths.** Two patterns can share a file.
 - **An empty list is its own case.** With no pattern there is no pattern without a result, so a check for each one would
   pass. `run_test` checks for it first. The check stays after the command, as REQ-557 says.

@@ -818,6 +818,7 @@ class CleanStart(Base):
                 self.assertEqual(code, 1, err)
                 for words in ("no JUnit result file matches", "r/*.xml", "other/*.xml", "[tests] junit"):
                     self.assertIn(words, err)
+                self.assertNotIn("no test passed", err)
                 self.assertTrue(self.ran())
 
     def test_REQ_557_a_command_that_writes_a_result_passes(self):
@@ -871,6 +872,7 @@ class CleanStart(Base):
         code, _, err = self.gates("test", "--config", str(config), where=self.repo)
         self.assertEqual(code, 1, err)
         self.assertIn("[tests] junit has no pattern", err)
+        self.assertNotIn("no test passed", err)
 
     # every match must be readable
 
@@ -929,6 +931,15 @@ class CleanStart(Base):
                     self.fresh(f"{kind}-{name}")
                     self.refused(self.run_test(*patterns, text=text, more=more), (says, also),
                                  ("no test passed", "Traceback"))
+
+    def test_REQ_560_REQ_563_a_failed_test_is_named_in_a_result_that_cannot_be_counted(self):
+        bad = "<testcase name='bad'><failure/></testcase>"
+        for kind, text, says in (
+                ("suite", f"<testsuite><error message='x'/>{bad}</testsuite>", "shows a failure outside any test case"),
+                ("todo", NothingChecked.JEST_TODO.replace("</testsuite>", bad + "</testsuite>"), "test.skip")):
+            with self.subTest(kind):
+                self.fresh(kind)
+                self.refused(self.run_test(text=text), (says, "failed test(s): bad."))
 
 
 class Mermaid(Base):

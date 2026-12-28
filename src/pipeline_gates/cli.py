@@ -59,12 +59,8 @@ def run_test(cfg) -> int:
     code = subprocess.run(cfg.test_command, shell=True).returncode
     if code != 0:
         return code
-    return _check_results(cfg.junit)
 
-
-def _check_results(patterns: list[str]) -> int:
-    """Name every problem in the results of a test command that passed. 1 if there is any."""
-    problems = 0
+    problems = 0  # the command passed: name every problem in its results
 
     def report(msg: str) -> None:
         nonlocal problems
@@ -72,7 +68,7 @@ def _check_results(patterns: list[str]) -> int:
         _say("test", msg, True)
 
     results = {}
-    for f in matching_files(patterns):
+    for f in matching_files(cfg.junit):
         try:
             root = read_result(f)
         except ValueError as e:
@@ -80,17 +76,18 @@ def _check_results(patterns: list[str]) -> int:
             continue
         if root is not None:
             results[f] = root
-    if not patterns:
+    if not cfg.junit:
         report("The test command passed, but [tests] junit has no pattern. Add one that matches the JUnit XML it writes.")
     elif not problems:  # an unreadable file may be the missing result
-        missing = [p for p in patterns if results.keys().isdisjoint(matching_files([p]))]
+        missing = [p for p in cfg.junit if results.keys().isdisjoint(matching_files([p]))]
         if missing:
             report(f"The test command passed, but no JUnit result file matches {', '.join(missing)}. "
                    "Make [tests] command write JUnit XML there, or correct [tests] junit.")
     cases, all_counted = [], True
     for f, root in results.items():
         try:
-            cases += read_cases(root, f)
+            for case in read_cases(root, f):
+                cases.append(case)
         except ValueError as e:
             report(str(e))
             all_counted = False
