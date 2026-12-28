@@ -3,7 +3,7 @@
     pipeline-gates lint      EARS lint and ID checks on the active specs
     pipeline-gates test      delete old JUnit results, run [tests] command (must write JUnit XML)
     pipeline-gates rtm       traceability from JUnit results + commit Refs
-    pipeline-gates mermaid   every design doc's diagrams render
+    pipeline-gates mermaid   every diagram in the design docs is drawn
     pipeline-gates all       lint, test, rtm, mermaid, stopping at the first failure
 
 Security scans are not here: they run in CI with your org's scanners.
@@ -135,11 +135,12 @@ def run_rtm(cfg, out: str, require_commits: bool, base: list[str]) -> int:
 
 
 def run_mermaid(cfg) -> int:
-    errors = mermaid_gate.check(cfg.design_dirs)
+    errors, drawn = mermaid_gate.check(cfg.design_dirs)
     for e in errors:
         _say("mermaid", e, True)
     if not errors:
-        _say("mermaid", "OK")
+        _say("mermaid", f"OK, diagrams drawn: {drawn}" if drawn else
+             f"SKIPPED. No diagram found in the design folders: {', '.join(cfg.design_dirs) or 'none'}.")
     return 1 if errors else 0
 
 

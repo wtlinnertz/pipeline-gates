@@ -21,6 +21,11 @@ Dependabot offers the new SHA to every project.
   `--roots <folder> ...` replaces the spec roots, for example with one OpenSpec change's specs.
   A section or key the gates don't know, or a value of the wrong type, stops every gate. A design folder must
   exist, except `docs/designs`.
+- **Diagrams:** `mermaid` reads every `.md`, `.markdown` and `.mdx` file under the design folders, and every `.mmd` and `.mermaid`
+  file as one whole diagram, all in any letter case. It fails when mermaid-cli refuses a diagram, and also when it passed one
+  over, and then gives the line of each diagram in that document. Open a diagram with ```` ```mermaid ```` alone on its line and
+  close it with ```` ``` ```` alone on its line. In a quote, directly after a bullet, with tildes or with a title it isn't drawn, so
+  it fails. In text, write such an opening in a code span. With no diagram, `mermaid` prints `SKIPPED` and needs no Node.js.
 - **Specs stay checked:** on a pull request the action passes `--base refs/remotes/origin/<base branch>`. `rtm` then fails when a
   requirement that the base's spec roots find in the current files is not in this run's roots, or when the base has
   roots and this run has none. It also fails when git can't read that branch or its settings file is damaged. To do

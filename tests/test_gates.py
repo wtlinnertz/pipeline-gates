@@ -1006,6 +1006,21 @@ class CleanStart(Base):
                 self.refused(self.run_test(text=text), (says, "failed test(s): bad."))
 
 
+# How mermaid-cli 11.4.0 and 12.2.0 find the diagrams in a file whose name ends in .md or .markdown.
+MMDC = re.compile(r"^[^\S\n]*[`:]{3}(?:mermaid)([^\S\n]*\r?\n([\s\S]*?))[`:]{3}[^\S\n]*$", re.M)
+
+
+def fake_mmdc(command: list[str], **_) -> subprocess.CompletedProcess:
+    """Writes the files that mermaid-cli writes, and exits 0 as it does, however many diagrams it found."""
+    source, output = (Path(command[command.index(option) + 1]) for option in ("-i", "-o"))
+    if source.name.endswith((".md", ".markdown")):
+        # utf-8-sig: a byte order mark is a blank in JavaScript, not in Python
+        for n, _ in enumerate(MMDC.finditer(source.read_bytes().decode("utf-8-sig")), 1):
+            output.with_name(f"{output.stem}-{n}.svg").write_text("<svg/>")
+    output.write_text("the text with images, or one diagram")
+    return subprocess.CompletedProcess([], 0, "", "")
+
+
 class Mermaid(Base):
     def test_REQ_532_finds_nested_design_docs_with_mermaid_only(self):
         write(self.tmp, "docs/designs/a.md", "```mermaid\ngraph TD; A-->B\n```\n")
@@ -1028,12 +1043,14 @@ class Mermaid(Base):
     def test_REQ_535_error_summary_falls_back_to_the_start_of_unknown_output(self):
         self.assertEqual(mermaid.summarize_error("something odd\nmore"), "something odd\nmore")
 
-    def test_REQ_533_no_design_docs_passes(self):
-        folder = self.tmp / "docs/designs"
-        folder.mkdir(parents=True)
-        self.assertEqual(mermaid.check([str(folder)]), [])
+    def test_REQ_533_no_design_docs_is_skipped(self):
+        (self.tmp / "docs/designs").mkdir(parents=True)
+        self.assertEqual(self.render(node=None, installed=False), (0, self.SKIPPED, "", []))
 
     CLI = Path("node_modules/@mermaid-js/mermaid-cli")
+    SKIPPED = "mermaid: SKIPPED. No diagram found in the design folders: docs/designs.\n"
+    GOOD = "```mermaid\ngraph TD; A-->B\n```\n"
+    QUOTED = "> ```mermaid\n> graph TD; A-->B\n> ```\n"
 
     def doc(self, name: str):
         write(self.tmp, f"docs/designs/{name}", "```mermaid\ngraph TD; A-->B\n```\n")
@@ -1051,7 +1068,12 @@ class Mermaid(Base):
             self.install_cli()
         for i in range(len(codes)):
             self.doc(f"{i}.md")
-        done = [subprocess.CompletedProcess([], c, "", f"Error: broken {i}" if c else "") for i, c in enumerate(codes)]
+        left = iter(enumerate(codes))
+
+        def done(command, **_):
+            i, code = next(left)
+            return subprocess.CompletedProcess([], code, "", f"Error: broken {i}") if code else fake_mmdc(command)
+
         with mock.patch.dict(os.environ), mock.patch.object(mermaid, "find_program", return_value=node), \
                 mock.patch.object(mermaid.subprocess, "run", side_effect=done) as run:
             os.environ.pop("CI", None)
@@ -1060,8 +1082,126 @@ class Mermaid(Base):
             result = self.gates("mermaid")
         return *result, [call.args[0] for call in run.call_args_list]
 
-    def test_REQ_533_no_design_folder_prints_ok_without_node(self):
-        self.assertEqual(self.render(node=None, installed=False), (0, "mermaid: OK\n", "", []))
+    def draw(self, files: dict[str, str], node: str | None = "node") -> tuple[int, str, str]:
+        """The gate on these design files in a new repo, with the renderer faked: (status, stdout, stderr)."""
+        self.tmp = Path(tempfile.mkdtemp())
+        write(self.tmp, "tools/gates.toml", "")
+        self.install_cli()
+        for name, text in files.items():
+            write(self.tmp, f"docs/designs/{name}", "").write_bytes(text.encode())  # the line ends as given
+        with mock.patch.object(mermaid, "find_program", return_value=node), \
+                mock.patch.object(mermaid.subprocess, "run", side_effect=fake_mmdc):
+            return self.gates("mermaid")
+
+    def assert_undrawn(self, result, name: str, drawn: str, lines: str):
+        """The gate failed for this document only, with these numbers and lines, and said how to write a block."""
+        code, out, err = result
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn(f"mermaid: {Path('docs/designs') / name}: {drawn} diagrams drawn. Start of each: line {lines}. ", err)
+        self.assertIn("```mermaid alone on its line", err)
+        self.assertIn("not in a quote", err)
+        self.assertEqual(err.count("diagrams drawn"), 1, err)
+
+    def test_REQ_600_a_block_the_renderer_passes_over_fails(self):
+        for form, text in {
+                "in a quote": self.QUOTED,
+                "after a bullet": "- ```mermaid\n  graph TD; A-->B\n  ```\n",
+                "after a number": "1. ```mermaid\n   graph TD; A-->B\n   ```\n",
+                "four backticks": "````mermaid\ngraph TD; A-->B\n````\n",
+                "four colons": "::::mermaid\ngraph TD; A-->B\n::::\n",
+                "tildes": "~~~mermaid\ngraph TD; A-->B\n~~~\n",
+                "a space": "``` mermaid\ngraph TD; A-->B\n```\n",
+                "a capital letter": "```Mermaid\ngraph TD; A-->B\n```\n",
+                "braces": "```{mermaid}\ngraph TD; A-->B\n```\n",
+                "a title": "```mermaid title=\"Orders\"\ngraph TD; A-->B\n```\n",
+                "text after the closing fence": "```mermaid\ngraph TD; A-->B\n``` as agreed\n",
+                "never closed": "```mermaid\ngraph TD; A-->B\n",
+                "nothing after the opening": "```mermaid",
+                "a class named mermaid": "A:::mermaid\n",
+                "an opening in the text": "Open it with ```mermaid and go on.\n"}.items():
+            for end in ("\n", "\r\n"):
+                with self.subTest(form, end=end):
+                    self.assert_undrawn(self.draw({"a.md": f"# Orders\n\n{text}".replace("\n", end)}), "a.md", "0 of 1", "3")
+
+    def test_REQ_600_one_of_two_is_reported_with_both_lines(self):
+        self.assert_undrawn(self.draw({"a.md": f"# Orders\n{self.GOOD}\n{self.QUOTED}"}), "a.md", "1 of 2", "2, 6")
+
+    def test_REQ_600_a_mixed_opening_that_is_drawn_is_counted(self):
+        for fence in ("`:`", "::`", ":``"):
+            with self.subTest(fence):
+                self.assert_undrawn(self.draw({"a.md": f"{fence}mermaid\ngraph TD; A-->B\n```\n{self.QUOTED}"}),
+                                    "a.md", "1 of 2", "1, 4")
+
+    def test_REQ_600_a_block_swallowed_by_an_unclosed_one_is_reported(self):
+        self.assert_undrawn(self.draw({"a.md": f"```mermaid\ngraph TD; C-->D\n\n{self.GOOD}"}), "a.md", "1 of 2", "1, 4")
+
+    def test_REQ_600_one_documents_diagrams_do_not_count_for_another(self):
+        for bad, good in (("a.md", "b.md"), ("b.md", "a.md")):
+            with self.subTest(bad=bad):
+                self.assert_undrawn(self.draw({good: self.GOOD, bad: self.QUOTED}), bad, "0 of 1", "1")
+
+    def test_REQ_600_a_document_the_renderer_refuses_is_reported_once(self):
+        code, _, err, _ = self.render(1)
+        self.assertEqual((code, err.count("0.md"), err.count("drawn")), (1, 1, 0))
+
+    def test_REQ_533_REQ_600_good_blocks_pass_and_are_counted(self):
+        for form, text, drawn in (
+                ("one", self.GOOD, 1),
+                ("two", f"# Orders\n{self.GOOD}\ntext\n\n{self.GOOD}", 2),
+                ("indented", "- Orders\n\n  ```mermaid\n  graph TD; A-->B\n  ```\n", 1),
+                ("colons", ":::mermaid\ngraph TD; A-->B\n:::\n", 1),
+                ("blanks after both fences", "```mermaid \t\ngraph TD; A-->B\n```  \n", 1),
+                ("a byte order mark", f"\ufeff{self.GOOD}", 1),
+                ("the word on the next line", f"{self.GOOD}Mermaid draws this.\n", 1),
+                ("a mention beside it", f"Write `` ```mermaid `` first.\n\n{self.GOOD}", 1)):
+            for end in ("\n", "\r\n"):
+                with self.subTest(form, end=end):
+                    self.assertEqual(self.draw({"a.md": text.replace("\n", end)}),
+                                     (0, f"mermaid: OK, diagrams drawn: {drawn}\n", ""))
+
+    def test_REQ_533_a_mention_of_mermaid_is_no_diagram(self):
+        for text in ("Write `` ```mermaid `` first.\n", "Write ```mermaid``` first.\n", "We draw with Mermaid.\n",
+                     "mermaid\n", "```\nmermaid\n```\n", "```js mermaid\n```\n", "```mermaids\n```\n"):
+            with self.subTest(text):
+                self.assertEqual(self.draw({"a.md": text}, node=None), (0, self.SKIPPED, ""))
+
+    def test_REQ_533_every_design_folder_is_named(self):
+        for dirs, named in (('"docs/designs", "docs/more"', "docs/designs, docs/more"), ("", "none")):
+            with self.subTest(named):
+                write(self.tmp, "tools/gates.toml", f"[mermaid]\ndesign_dirs = [{dirs}]\n")
+                (self.tmp / "docs/more").mkdir(parents=True, exist_ok=True)
+                self.assertEqual(self.gates("mermaid"),
+                                 (0, f"mermaid: SKIPPED. No diagram found in the design folders: {named}.\n", ""))
+
+    MARKDOWN = (".md", ".markdown", ".mdx", ".MD", ".Markdown", ".MDX")
+    WHOLE = (".mmd", ".mermaid", ".MMD", ".Mermaid")
+
+    def test_REQ_532_every_ending_is_drawn(self):
+        for ending in self.MARKDOWN:
+            with self.subTest(ending):
+                self.assertEqual(self.draw({f"sub/a{ending}": self.GOOD * 2}), (0, "mermaid: OK, diagrams drawn: 2\n", ""))
+        for ending in self.WHOLE:
+            with self.subTest(ending):
+                self.assertEqual(self.draw({f"sub/a{ending}": "graph TD; A-->B\n%% not ```mermaid\n"}),
+                                 (0, "mermaid: OK, diagrams drawn: 1\n", ""))
+
+    def test_REQ_532_every_ending_is_reported_by_its_own_name(self):
+        for ending in self.MARKDOWN:
+            with self.subTest(ending):
+                self.assert_undrawn(self.draw({f"a{ending}": self.QUOTED}), f"a{ending}", "0 of 1", "1")
+        for ending in self.MARKDOWN + self.WHOLE:
+            with self.subTest(ending, refused=True), mock.patch(f"{__name__}.fake_mmdc", return_value=subprocess.CompletedProcess(
+                    [], 1, "", "Error: broken")):
+                code, _, err = self.draw({f"a{ending}": self.GOOD})
+                self.assertEqual(code, 1)
+                self.assertIn(f"mermaid: {Path('docs/designs') / f'a{ending}'}: Mermaid failed to render.\nError: broken", err)
+
+    def test_REQ_532_a_folder_named_like_a_document_is_only_looked_into(self):
+        self.assertEqual(self.draw({"a.md/b.md": self.GOOD, "c.mmd/notes.txt": "x"}),
+                         (0, "mermaid: OK, diagrams drawn: 1\n", ""))
+
+    def test_REQ_533_no_design_folder_is_skipped_without_node(self):
+        self.assertEqual(self.render(node=None, installed=False), (0, self.SKIPPED, "", []))
 
     def test_REQ_534_every_document_is_rendered_and_the_broken_one_reported(self):
         code, _, err, commands = self.render(1, 0)
@@ -1105,21 +1245,27 @@ class Mermaid(Base):
             result = self.render(0)
         self.assert_not_started(result, "mermaid-cli is not installed", "Node.js not found")
 
+    DRAW = "import pathlib\npathlib.Path(sys.argv[sys.argv.index('-o') + 1]).with_name('out-1.svg').write_text('')\n"
+
     def test_REQ_SEC_506_file_names_reach_the_renderer_as_one_argument(self):
         names = ["a&b.md", "a;b.md", "a%PATH%.md", "a^b.md", "a$HOME.md", "a'b.md", "a(b).md", "a b & (c).md"]
         write(self.tmp, "tools/gates.toml", "")
-        # Python stands in for Node, and the package's script records what it was given.
+        # Python stands in for Node, and the package's script records what it was given and draws one diagram.
         self.install_cli('{"bin": {"mmdc": "record.py"}}', None)
         write(self.tmp, str(self.CLI / "record.py"),
-              "import json, sys\nwith open('args.jsonl', 'a') as f:\n    f.write(json.dumps(sys.argv[1:]) + '\\n')\n")
-        for name in names:
+              "import json, sys\nwith open('args.jsonl', 'a') as f:\n    f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+              + self.DRAW)
+        for name in [*names, "a&b.mdx"]:  # the renderer gets a copy of the last one, with a fixed name
             self.doc(name)
         with mock.patch.object(mermaid, "find_program", return_value=sys.executable):
             code, _, err = self.gates("mermaid")
         self.assertEqual((code, err), (0, ""))
         calls = [json.loads(line) for line in (self.tmp / "args.jsonl").read_text().splitlines()]
-        self.assertEqual(sorted(c[c.index("-i") + 1] for c in calls),
-                         sorted(str(Path("docs/designs") / n) for n in names))
+        self.assertEqual({len(c) for c in calls}, {4})
+        given = [c[c.index("-i") + 1] for c in calls]
+        copies = [g for g in given if Path(g).parent != Path("docs/designs")]
+        self.assertEqual([Path(c).name for c in copies], ["in.md"])
+        self.assertEqual(sorted(set(given) - set(copies)), sorted(str(Path("docs/designs") / n) for n in names))
 
     @unittest.skipUnless(os.name == "nt", "Windows command files")
     def test_REQ_SEC_506_a_command_file_is_not_accepted_as_node(self):
@@ -1131,8 +1277,7 @@ class Mermaid(Base):
             with self.subTest(launcher):
                 folder = program(outside / f"path-{launcher}", launcher).parent
                 with mock.patch.dict(os.environ, {"PATH": str(folder)}), \
-                        mock.patch.object(mermaid.subprocess, "run",
-                                          return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
+                        mock.patch.object(mermaid.subprocess, "run", side_effect=fake_mmdc) as run:
                     code, _, err = self.gates("mermaid")
                 if launcher == "node.exe":
                     self.assertEqual((code, run.call_count, err), (0, 1, ""))
@@ -1160,8 +1305,7 @@ class Mermaid(Base):
         real = program(Path(tempfile.mkdtemp()), NODE)
         path = os.pathsep.join(["", str(self.tmp / "bin"), str(real.parent)])
         with mock.patch.dict(os.environ, {"PATH": path}), \
-                mock.patch.object(mermaid.subprocess, "run",
-                                  return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
+                mock.patch.object(mermaid.subprocess, "run", side_effect=fake_mmdc) as run:
             code, _, _ = self.gates("mermaid")
         self.assertEqual((code, [c.args[0][0] for c in run.call_args_list]), (0, [str(real)]))
 
@@ -1174,8 +1318,7 @@ class Mermaid(Base):
         for preset in (None, "0"):
             with self.subTest(preset=preset), mock.patch.dict(os.environ, {"PIPELINE_GATES_TEST": "kept"}), \
                     mock.patch.object(mermaid, "find_program", return_value="node"), \
-                    mock.patch.object(mermaid.subprocess, "run",
-                                      return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
+                    mock.patch.object(mermaid.subprocess, "run", side_effect=fake_mmdc) as run:
                 os.environ.pop(name, None)
                 if preset:
                     os.environ[name] = preset
@@ -1190,7 +1333,8 @@ class Mermaid(Base):
         # Python stands in for Node; the package's script starts a program by name through a shell.
         self.install_cli('{"bin": {"mmdc": "start.py"}}', None)
         write(self.tmp, str(self.CLI / "start.py"),
-              "import pathlib, subprocess\nsubprocess.run('zzprobe', shell=True)\npathlib.Path('ran.txt').write_text('')\n")
+              "import pathlib, subprocess, sys\nsubprocess.run('zzprobe', shell=True)\npathlib.Path('ran.txt').write_text('')\n"
+              + self.DRAW)
         write(self.tmp, "zzprobe.cmd", "@echo started> started.txt\n")
         self.doc("a.md")
         with mock.patch.dict(os.environ), mock.patch.object(mermaid, "find_program", return_value=sys.executable):
@@ -1221,7 +1365,7 @@ class Mermaid(Base):
         output = commands[0][-1]
         self.assertEqual(commands[0], ["node.exe", str(self.CLI / "src/cli.js"),
                                        "-i", str(Path("docs/designs/0.md")), "-o", output])
-        self.assertEqual(Path(output).name, "out0.md")
+        self.assertEqual(Path(output).name, "out.md")
 
     def test_REQ_SEC_502_ci_browser_settings_are_not_used_outside_ci(self):
         write(self.tmp, ".github/puppeteer-ci.json", "{}")
@@ -1922,7 +2066,7 @@ class NothingChecked(Base):
 
     def test_REQ_533_REQ_565_only_docs_designs_may_be_missing(self):
         self.config('[mermaid]\ndesign_dirs = ["docs/designs"]\n')
-        self.assertEqual(self.gates("mermaid"), (0, "mermaid: OK\n", ""))
+        self.assertEqual(self.gates("mermaid"), (0, Mermaid.SKIPPED, ""))
         self.config('[mermaid]\ndesign_dirs = ["docs/designs", "docs/desings", "Docs/Designs"]\n')
         err = self.refused("mermaid", "'docs/desings' is not a folder", "'Docs/Designs' is not a folder")
         self.assertNotIn("'docs/designs'", err)
