@@ -24,8 +24,8 @@ names. A test that passes from the start is shown to fail once with the code bro
 ## 4. All gates
 
 - [x] 4.1 List every existing test that changed, with what it still checks. Verify against the diff that none lost a check.
-- [ ] 4.2 Run the whole suite on Windows. Verify nothing fails.
-- [ ] 4.3 With the work committed, run `all --require-commits`, once with `PYTHONPATH` on this branch's `src` and `--base origin/main`, once on the pinned release. Verify both exit 0.
+- [x] 4.2 Run the whole suite on Windows. Verify nothing fails.
+- [x] 4.3 With the work committed, run `all --require-commits`, once with `PYTHONPATH` on this branch's `src` and `--base origin/main`, once on the pinned release. Verify both exit 0.
 
 Existing tests that changed. The fake renderer now writes the SVG files that the real one writes:
 
