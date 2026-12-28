@@ -20,7 +20,7 @@ from pathlib import Path
 from . import __version__
 from . import mermaid as mermaid_gate
 from .config import DEFAULT_PATH, load_config
-from .lint import lint
+from .lint import lint, unread
 from .reqs import load, parse_file, spec_files
 from .results import clear_results, matching_files, read_cases, read_result
 from .rtm import build, parse_git_log, read_base_roots, read_git_log, read_junit, render
@@ -30,10 +30,14 @@ def _say(gate: str, msg: str, err: bool = False) -> None:
     print(f"{gate}: {msg}", file=sys.stderr if err else sys.stdout)
 
 
-def run_lint(cfg) -> int:
+def run_lint(cfg, configured: list[str]) -> int:
+    """`configured`: the settings file's spec roots, also when --roots replaces them."""
     if not cfg.spec_roots:
         _say("lint", "SKIPPED. [specs] roots is empty in tools/gates.toml (switched on at runbook step 4.1).")
         return 0
+    missed = unread(cfg.spec_roots, configured)
+    for e in missed:  # before load, which stops at a file from which nothing was read
+        _say("lint", e, True)
     reqs, bad = load(cfg.spec_roots)
     if not reqs and not bad:
         _say("lint", "no requirements found. Expected '- **REQ-001**: WHEN ..., THE system SHALL ...'", True)
@@ -41,7 +45,7 @@ def run_lint(cfg) -> int:
     errors = lint(reqs, bad)
     for e in errors:
         _say("lint", e, True)
-    if errors:
+    if missed or errors:
         return 1
     _say("lint", f"{len(reqs)} requirements OK")
     return 0
@@ -154,10 +158,11 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         cfg = load_config(args.config)
+        configured = cfg.spec_roots
         if args.roots:
             cfg = replace(cfg, spec_roots=args.roots)
         gates = {
-            "lint": lambda: run_lint(cfg),
+            "lint": lambda: run_lint(cfg, configured),
             "test": lambda: run_test(cfg),
             "rtm": lambda: run_rtm(cfg, args.out, args.require_commits,
                                    [] if args.base is None else read_base_roots(args.base, args.config)),

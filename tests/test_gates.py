@@ -5,6 +5,7 @@ Run: python -m pytest
 
 import glob
 import io
+import itertools
 import json
 import os
 import re
@@ -1934,6 +1935,213 @@ class NothingChecked(Base):
             self.link(self.tmp / "docs/designs", self.tmp / "gone")
             (self.tmp / "gone").rmdir()
             self.refused("mermaid", "'docs/designs' is not a folder")
+
+
+class ReadOrReported(Base):
+    """Lint reads every requirement that a spec holds, or says which one it didn't read."""
+
+    A = "- REQ-001: THE system SHALL do A.\n"
+    CLEAN = (0, "lint: 1 requirements OK\n", "")
+    SPEC = str(Path("specs/a/spec.md"))
+
+    def lint(self, text: str, *argv: str) -> tuple[int, str, str]:
+        write(self.tmp, "tools/gates.toml", '[specs]\nroots = ["specs"]\n')
+        write(self.tmp, "specs/a/spec.md", text)
+        return self.gates("lint", *argv)
+
+    def assert_unread(self, text: str, places: str, rid: str = "REQ-009"):
+        code, _, err = self.lint(text)
+        self.assertEqual(code, 1, err)
+        self.assertEqual(re.findall(r"^lint: (\S+) is named, but .* was read: (.*?)\. ", err, re.M), [(rid, places)], err)
+
+    # code blocks
+
+    def test_REQ_500_REQ_502_REQ_592_nothing_in_a_code_block_is_read(self):
+        heading = "### Requirement: REQ-001 A\nTHE system SHALL do A.\n"
+        for before, after in (("```", "```"), ("~~~", "~~~"), ("```markdown", "```"), ("  ```", "  ```"), ("\t~~~", "\t~~~"),
+                              ("- ```", "  ```"), ("1. ~~~ md", "~~~"), ("```", "`````  "), ("```", ""),
+                              ("````\n```\n~~~", "````"), ("~~~\n~~~ md\n```", "~~~")):
+            for example in (self.A, heading):
+                with self.subTest(before=before, after=after, example=example):
+                    self.assertEqual(self.lint(f"{self.A}\n{before}\n{example}{after}\n"), self.CLEAN)
+
+    def test_REQ_592_what_is_read_around_a_code_block(self):
+        for text in (f"```\nx\n```\n{self.A}", f"```x``` y\n{self.A}", f"``\n{self.A}", f"````\n```\n````\n{self.A}"):
+            with self.subTest(text):
+                self.assertEqual(self.lint(text), self.CLEAN)
+
+    def test_REQ_501_REQ_502_REQ_592_a_code_block_ends_a_statement(self):
+        block = "```\nTHE system SHALL do B.\n```\n"
+        for text in (f"- REQ-001: Do\n  A.\n{block}more\n", f"### Requirement: REQ-001 A\nDo\nA.\n{block}more\n",
+                     f"### Requirement: REQ-001 A\n{block}Do A.\n", f"### Requirement: REQ-001 A\n\n{block}\nDo A.\n"):
+            with self.subTest(text):
+                self.assertIn("REQ-001 is not EARS", err := self.lint(text)[2])
+                self.assertIn("Got: Do A.\n", err)
+
+    def test_REQ_592_a_malformed_id_in_a_code_block_is_still_reported(self):
+        code, _, err = self.lint(f"{self.A}\n```\nREQ-01\n```\n")
+        self.assertEqual(code, 1)
+        self.assertIn(f"{self.SPEC}:4: 'REQ-01' is not a valid ID", err)
+
+    def test_REQ_593_a_byte_order_mark_changes_nothing(self):
+        write(self.tmp, "test-results/r.xml", junit([("test_REQ_001_a", "pass")]))
+        subprocess.run(["git", "init", "-q", str(self.tmp)], check=True)
+        subprocess.run(["git", "-C", str(self.tmp), "-c", "user.name=T", "-c", "user.email=t@example.com",
+                        "commit", "-q", "--allow-empty", "-m", "a"], check=True)
+        for text in (self.A, "### Requirement: REQ-001 A\nTHE system SHALL do A.\n"):
+            with self.subTest(text):
+                self.assertEqual(self.lint("\ufeff" + text), self.CLEAN)
+                self.assertEqual(self.gates("rtm")[0], 0)
+
+    # IDs that were read nowhere
+
+    def test_REQ_590_a_requirement_in_another_layout_is_reported(self):
+        for name, line in {
+            "no blank line before it": "REQ-009: THE system SHALL do B.",
+            "underscores": "- REQ_009: THE system SHALL do B.",
+            "lowercase": "- req-009: THE system SHALL do B.",
+            "checkbox": "- [ ] REQ-009: THE system SHALL do B.",
+            "table row": "| REQ-009 | THE system SHALL do B. |",
+            "quote": "> REQ-009: THE system SHALL do B.",
+            "no colon": "- REQ-009 THE system SHALL do B.",
+            "full stop": "- REQ-009. THE system SHALL do B.",
+            "backticks": "- `REQ-009`: THE system SHALL do B.",
+            "brackets": "- [REQ-009]: THE system SHALL do B.",
+            "italics": "- _REQ-009_: THE system SHALL do B.",
+            "bold underscores": "- __REQ-009__: THE system SHALL do B.",
+            "no text": "- REQ-009:",
+            "text on the next line": "- REQ-009:\n  THE system SHALL do B.",
+            "level 1 heading": "# Requirement: REQ-009 B",
+            "bold in a heading": "### Requirement: **REQ-009** B",
+            "heading of its own": "### REQ-009 B\nTHE system SHALL do B.",
+            "non-breaking hyphen": "- REQ\u2011009: THE system SHALL do B.",
+            "en dash": "- REQ\u2013009: THE system SHALL do B.",
+            "minus sign": "- REQ\u2212009: THE system SHALL do B.",
+            "space": "- REQ 009: THE system SHALL do B.",
+            "non-breaking space": "- REQ\u00a0009: THE system SHALL do B.",
+            "nothing between": "- REQ009: THE system SHALL do B.",
+            "zero width space": "- REQ-\u200b009: THE system SHALL do B.",
+            "bold number": "- REQ-**009**: THE system SHALL do B.",
+            "escaped hyphen": "- REQ\\-009: THE system SHALL do B.",
+            "comment": "<!-- REQ-009 -->",
+        }.items():
+            with self.subTest(name):
+                # The first requirement has no bullet, so the next line continues its statement, whatever it holds.
+                self.assert_unread(f"REQ-001: THE system SHALL do A.\n{line}\n", f"{self.SPEC}:2")
+
+    def test_REQ_590_a_security_id_is_reported_in_its_usual_form(self):
+        for typed in ("REQ_SEC_009", "req-sec-009", "REQ SEC 009", "REQSEC009", "Req\u2013Sec\u2011009"):
+            with self.subTest(typed):
+                self.assert_unread(f"{self.A}\nSee {typed}.\n", f"{self.SPEC}:3", "REQ-SEC-009")
+
+    def test_REQ_590_each_place_is_listed_once(self):
+        write(self.tmp, "specs/b/spec.md", "- REQ-002: THE system SHALL do B, as REQ-009 says.\n")
+        self.assert_unread(f"{self.A}\nREQ-009, or `REQ_009`\n\nREQ-009\n",
+                           f"{self.SPEC}:3, {self.SPEC}:5, {Path('specs/b/spec.md')}:1")
+
+    def test_REQ_590_a_file_with_nothing_else_in_it(self):
+        self.assert_unread("| REQ-009 | THE system SHALL do B. |\n", f"{self.SPEC}:1")
+        self.assertIn(f"no requirements found in {self.SPEC}", self.gates("lint")[2])
+
+    def test_REQ_590_REQ_592_a_requirement_cannot_disappear_in_a_code_block(self):
+        for end in ("```\n", ""):
+            with self.subTest(end=end):
+                self.assert_unread(f"{self.A}\n```\n- REQ-009: THE system SHALL do B.\n{end}", f"{self.SPEC}:4")
+
+    def test_REQ_590_every_layout_is_read_or_reported(self):
+        bullets = ("", "- ", "* ", "+ ", "1. ", "1) ", "  - ", "\t", "- [ ] ", "- [x] ", "> ", "| ", "# ", "## ", "### ",
+                   "### Requirement: ", "### requirement: ", " ### Requirement: ", "Requirement: ")
+        wrappers = (("", ""), ("**", "**"), ("__", "__"), ("*", "*"), ("_", "_"), ("`", "`"), ("[", "]"), ("(", ")"),
+                    ("<", ">"), ('"', '"'), ("~~", "~~"), ("***", "***"))
+        joins = ("-", "_", " ", "", "\u2010", "\u2011", "\u2013", "\u2014", "\u2212", "\u00a0")
+        read = reported = 0
+        for (left, right), end in itertools.product(wrappers, (": x", " - x", " x", ". x", ":", ":\n  x", " | x |")):
+            lines = {}
+            for n, (bullet, join, prefix) in enumerate(itertools.product(bullets, joins, ("REQ", "req", "REQ SEC")), 100):
+                rid = f"REQ-SEC-{n}" if "SEC" in prefix else f"REQ-{n}"
+                lines[rid] = f"{bullet}{left}{prefix.replace(' ', join)}{join}{n}{right}{end}"
+            _, _, err = self.lint("\n\n".join(lines.values()) + "\n")
+            is_read = set(re.findall(r": (\S+) (?:is not EARS|has no requirement text)", err))
+            is_reported = set(re.findall(r"^lint: (\S+) is named, but", err, re.M))
+            for rid, line in lines.items():
+                self.assertTrue((rid in is_read) != (rid in is_reported), repr(line))
+            read, reported = read + len(is_read), reported + len(is_reported)
+        self.assertTrue(read and reported)
+
+    def test_REQ_590_what_is_not_an_unread_id(self):
+        for more in ("as `test_REQ_009_x` shows", "test_req_009", "REQ009x", "xREQ-009", "REQ0091", "a REQ",
+                     "see req 001, REQ_001, **REQ001**, [REQ-001](#req-001-a) and __REQ-001__"):
+            with self.subTest(more):
+                self.assertEqual(self.lint(f"{self.A}\n{more}\n"), self.CLEAN)
+
+    def test_REQ_504_REQ_590_a_malformed_word_is_reported_once(self):
+        for word in ("REQ-009-x", "REQ_009_x", "REQ-SEC009", "REQ-0091", "REQ-009-REQ-008"):
+            with self.subTest(word):
+                code, _, err = self.lint(f"{self.A}\nSee {word}.\n")
+                self.assertEqual((code, err.count("lint: ")), (1, 2), err)  # the word, then FAILED
+                self.assertIn(f"{self.SPEC}:3: '{word}' is not a valid ID", err)
+
+    def test_REQ_590_the_configured_roots_count_with_the_roots_option(self):
+        self.lint(self.A)
+        write(self.tmp, "change/spec.md", "- REQ-002: THE system SHALL do B, as REQ-001 says.\n")
+        self.assertEqual(self.gates("lint", "--roots", "change"), self.CLEAN)
+        write(self.tmp, "tools/gates.toml", '[specs]\nroots = ["gone", "specs"]\n')
+        self.assertEqual(self.gates("lint", "--roots", "change"), self.CLEAN)
+        write(self.tmp, "tools/gates.toml", '[specs]\nroots = ["gone"]\n')
+        code, _, err = self.gates("lint", "--roots", "change")
+        self.assertEqual(code, 1)
+        self.assertIn("REQ-001 is named, but", err)
+
+    # headings that nothing was read from
+
+    def test_REQ_591_a_requirement_heading_that_gave_nothing_is_reported(self):
+        for heading in ("### Requirement: Order submission", "### requirement: B", "## REQUIREMENT : B", "# Requirement: B",
+                        "  ### Requirement: B", "###Requirement: B", "### **Requirement:** B", "### __Requirement: B__",
+                        "### Requirement:", "### requirement: REQ-001 A", "# Requirement: REQ-001 A"):
+            for before in ("", "\n"):
+                with self.subTest(heading, before=before):
+                    code, _, err = self.lint(f"{self.A}{before}{heading}\nTHE system SHALL do B.\n")
+                    self.assertEqual(code, 1)
+                    self.assertIn(f"lint: {self.SPEC}:{2 + len(before)}: no requirement was read from this heading", err)
+
+    def test_REQ_591_headings_that_are_not_reported(self):
+        for text in ("### Requirement: REQ-001 A\nTHE system SHALL do A.\n", f"{self.A}\n```\n### Requirement: B\n```\n",
+                     f"{self.A}\n## Requirements\n### Requirements: all\n### A requirement: B\nRequirement: B\n"):
+            with self.subTest(text):
+                self.assertEqual(self.lint(text), self.CLEAN)
+
+    # statements nobody filled in
+
+    def test_REQ_510_REQ_594_a_statement_nobody_filled_in_is_refused(self):
+        for statement in (
+            "THE <system> SHALL do A.", "THE [system name] SHALL do A.", "THE **<system>** SHALL do A.", "THE TODO SHALL do A.",
+            "THE tbd SHALL do A.", "THE ... SHALL do A.", "THE <a> [b] SHALL do A.", "THE `<system>` SHALL do A.",
+            "THE system SHALL <response>", "THE system SHALL <response>.", "THE system SHALL [action] [object].",
+            "THE system SHALL todo.", "THE system SHALL tbc", "THE system SHALL ...", "THE system SHALL `TBD`",
+            "THE system SHALL _TODO_.", "WHEN <trigger>, THE system SHALL do A.", "when [trigger] , the system shall do A.",
+            "WHILE <state>, WHEN x, THE system SHALL do A.", "WHILE x, WHEN <trigger>, THE system SHALL do A.",
+            "WHERE <feature>, THE system SHALL do A.", "IF <condition>, THEN THE system SHALL do A.",
+            "WHEN x, IF [condition], THEN THE system SHALL do A.", "THE system SHALL answer within TBD seconds.",
+            "WHEN a user waits TBC seconds, THE system SHALL do A.", "THE system SHALL do A (_TBD_).",
+            "THE system SHALL do A. [NEEDS CLARIFICATION: how fast?]", "THE system SHALL do A. NEEDS\n  CLARIFICATION",
+            "THE system SHALL print `x` in TBD and `y`.",
+        ):
+            with self.subTest(statement):
+                code, _, err = self.lint(f"- REQ-001: {statement}\n")
+                self.assertEqual(code, 1)
+                self.assertIn(f"lint: {self.SPEC}:1: REQ-001 is not filled in", err)
+
+    def test_REQ_510_REQ_594_what_counts_as_filled_in(self):
+        for statement in (
+            "THE <name> script SHALL stop at <name>.", "THE `<name>` script SHALL return the `<name>`.",
+            "THE system SHALL return the <name>.", "THE system SHALL [show it](a.md).", "THE system SHALL [show it](#).",
+            "THE system SHALL add it to the TODO list.", "THE system SHALL refuse `TBD`, `TBC` and ``NEEDS CLARIFICATION``.",
+            "THE system SHALL show what is tbd or todo.", "WHEN <name> is given, THE system SHALL do A.",
+            "WHEN [the order](a.md), THE system SHALL do A.", "WHEN a user asks if <x>, THE system SHALL do A.",
+            "THE system SHALL count to 3.", "THE syst\u00e8me SHALL \u00e9crire.",
+        ):
+            with self.subTest(statement):
+                self.assertEqual(self.lint(f"- REQ-001: {statement}\n"), self.CLEAN)
 
 
 class BaseBranch(Base):
