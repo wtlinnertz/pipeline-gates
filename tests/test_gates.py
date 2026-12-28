@@ -420,8 +420,8 @@ class Traceability(Base):
         self.assertIn("Run the tests first", str(ctx.exception))
 
     def test_REQ_526_refs_lines_including_squash_bullets_map_to_shas(self):
-        log = ("aaaaaaaa1111\x1ffeat: add A (#12)\n\n* feat: add A\n\n  Refs: REQ-001\n\nRefs: REQ-SEC-001, REQ-1000\n\x1e"
-               "bbbbbbbb2222\x1fchore: tidy\n\x1e")
+        log = ("aaaaaaaa1111\x1ffeat: add A (#12)\n\n* feat: add A\n\n  Refs: REQ-001\n\nRefs: REQ-SEC-001\n\x1e"
+               "bbbbbbbb2222\x1fchore: tidy\n\nRefs: REQ-SEC-001, REQ-1000\n\x1e")
         refs = parse_git_log(log)
         self.assertEqual(refs["REQ-001"], ["aaaaaaaa"])
         self.assertEqual(refs["REQ-SEC-001"], ["aaaaaaaa"])
@@ -441,16 +441,79 @@ class Traceability(Base):
                 self.assertEqual(refs[rid], ["cccccccc"])
         self.assertNotIn("REQ-004", refs)
 
+    def refs(self, *lines: str) -> dict[str, list[str]]:
+        return parse_git_log("eeeeeeee5555\x1ffeat: e\n\n" + "\n".join(lines) + "\n\x1e")
+
+    def test_REQ_526_a_refs_line_with_anything_else_does_not_count(self):
+        for line in ("Refs: REQ-001 is not done", "Refs: see REQ-001", "Refs: REQ-001.", "Refs: REQ-001, #12",
+                     "Refs: REQ-001, REQ-01", "Refs: REQ-001, REQ-1000", "Refs: REQ-001,, REQ-002", "Refs: REQ-001 and REQ-002",
+                     "Refs: REQ-001REQ-002", "Refs: , REQ-001", "Refs: REQ_001, REQ-002"):
+            with self.subTest(line=line):
+                self.assertEqual(self.refs(line, "Refs: REQ-003"), {"REQ-003": ["eeeeeeee"]})
+
+    def test_REQ_526_commas_and_spaces_separate_ids(self):
+        for line in ("Refs: REQ-001, REQ-SEC-002", "Refs:REQ-001,REQ-SEC-002", "Refs: REQ-001 REQ-SEC-002",
+                     "Refs: REQ-001 , REQ-SEC-002,", "Refs:  REQ-001  REQ-SEC-002 ,"):
+            with self.subTest(line=line):
+                self.assertEqual(set(self.refs(line)), {"REQ-001", "REQ-SEC-002"})
+
+    def test_REQ_527_a_list_ends_at_the_first_line_that_breaks_the_rule(self):
+        for line in ("REQ-003 and more,", "REQ-003.", "", "see REQ-003,"):
+            with self.subTest(line=line):
+                self.assertEqual(set(self.refs("Refs: REQ-001,", "REQ-002,", line, "REQ-004")), {"REQ-001", "REQ-002"})
+
+    def test_REQ_527_a_line_that_does_not_count_starts_no_list(self):
+        self.assertEqual(self.refs("Refs: REQ-001 and more,", "REQ-002"), {})
+
+    def test_REQ_527_a_refs_line_can_follow_a_comma(self):
+        self.assertEqual(set(self.refs("Refs: REQ-001,", "Refs: REQ-002,", "REQ-003")), {"REQ-001", "REQ-002", "REQ-003"})
+
     def test_REQ_528_require_commits_flags_untraced_requirement(self):
         st, failures, _ = self.statuses([("test_REQ_001_a", "pass"), ("test_REQ_SEC_001_b", "pass")],
                                         commits={"REQ-001": ["aaaaaaaa"]}, require_commits=True)
         self.assertEqual(st["REQ-SEC-001"], "NO COMMIT")
         self.assertEqual(len(failures), 1)
+        for part in ("REQ-SEC-001 has no commit", "changes a file", "'Refs:' line that holds only IDs"):
+            self.assertIn(part, failures[0])
 
     def test_REQ_523_an_id_only_in_the_class_name_counts(self):
         write(self.tmp, "test-results/junit.xml",
               '<testsuite><testcase classname="Test_REQ_001" name="test_a"/></testsuite>')
         self.assertEqual(read_junit([str(self.tmp / "test-results/*.xml")])["REQ-001"].passed, ["Test_REQ_001::test_a"])
+
+    def test_REQ_523_an_id_in_the_parameters_does_not_count(self):
+        for name in ("test_a[REQ-001]", "test_a[REQ_001]", "test_a[x]REQ-001]", "test_a[x[REQ-001]]", "test_a[REQ-001[x]]",
+                     "test_a[x REQ-001]", "test_a[x&#10;REQ-001]"):  # &#10;: XML reads a plain line break as a space
+            with self.subTest(name=name):
+                self.assertNotIn("REQ-001", self.cov([(name, "pass")]))
+
+    def test_REQ_523_an_id_before_the_parameters_or_in_the_class_name_counts(self):
+        self.assertEqual(set(self.cov([("test_REQ_001_x[REQ-002]", "pass")])), {"REQ-001"})
+        write(self.tmp, "test-results/junit.xml",
+              '<testsuite><testcase classname="Test_REQ_001" name="test_a[x]"/></testsuite>')
+        self.assertEqual(set(read_junit([str(self.tmp / "test-results/*.xml")])), {"REQ-001"})
+
+    def test_REQ_523_other_brackets_count(self):
+        for name in ("[REQ-001] greets", "greets [REQ-001]", "REQ-001[windows]", "test_a[x] REQ-001", "test a[REQ-001]"):
+            with self.subTest(name=name):
+                self.assertIn("REQ-001", self.cov([(name, "pass")]))
+
+    def test_REQ_523_a_failing_test_does_not_fail_the_requirement_in_its_parameters(self):
+        st, _, _ = self.statuses([("test_REQ_001_a", "pass"), ("test_REQ_SEC_001_b", "pass"), ("test_c[REQ-001]", "fail")])
+        self.assertEqual(st["REQ-001"], "OK")
+
+    def test_REQ_530_an_undefined_id_in_the_parameters_is_not_reported(self):
+        _, _, orphans = self.statuses([("test_REQ_001_a[REQ-999]", "pass")])
+        self.assertEqual(orphans, [])
+
+    def test_REQ_523_the_result_file_of_a_real_parametrized_run(self):
+        write(self.tmp, "test_p.py", "import pytest\n\n@pytest.mark.parametrize('x', ['REQ-002', 'a]b\\nREQ-003', "
+              "pytest.param(1, id='REQ-004')])\ndef test_REQ_001_x(x):\n    pass\n")
+        run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--rootdir", ".",
+                              "--junitxml=test-results/junit.xml", "test_p.py"], cwd=self.tmp, capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        cov = read_junit([str(self.tmp / "test-results/*.xml")])
+        self.assertEqual({rid: len(c.passed) for rid, c in cov.items()}, {"REQ-001": 3})
 
 
 class CleanStart(Base):
@@ -1175,6 +1238,96 @@ class Cli(Base):
         subprocess.run(["git", "init", "-q", str(self.tmp)], check=True)
         subprocess.run(git + ["add", "-A"], check=True)
         subprocess.run(git + ["commit", "-q", "-m", "feat: a\n\nRefs: REQ-001"], check=True)
+
+    REFS = "chore: b\n\nRefs: REQ-002"
+
+    def git(self, *args: str, where: Path | None = None) -> str:
+        return subprocess.run(["git", "-C", str(where or self.tmp), "-c", "user.name=T", "-c", "user.email=t@example.com",
+                               "-c", "commit.gpgsign=false", *args], check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit_status(self, where: Path | None = None) -> tuple[int, str]:
+        """(exit status, status of REQ-002) of rtm --require-commits, where a passing test covers REQ-002."""
+        where = where or self.tmp
+        write(where, "tools/gates.toml", '[specs]\nroots = ["specs"]\n[tests]\njunit = ["test-results/*.xml"]\n')
+        write(where, "specs/a/spec.md", "- REQ-002: THE system SHALL do B.\n")
+        write(where, "test-results/junit.xml", junit([("test_REQ_002_b", "pass")]))
+        code = self.gates("rtm", "--require-commits", where=where)[0]
+        row = next(line for line in (where / "rtm.md").read_text(encoding="utf-8").splitlines() if line.startswith("| REQ-002 "))
+        return code, row.split("|")[-2].strip()
+
+    NO, YES = (1, "NO COMMIT"), (0, "OK")
+
+    def test_REQ_580_an_empty_commit_does_not_count(self):
+        self.make_repo("[]", "")
+        self.git("commit", "-q", "--allow-empty", "-m", self.REFS)
+        self.assertEqual(self.commit_status(), self.NO)
+
+    def test_REQ_580_a_mode_change_counts(self):
+        self.make_repo("[]", "")
+        self.git("update-index", "--chmod=+x", "specs/a/spec.md")
+        self.git("commit", "-q", "-m", self.REFS)
+        self.assertEqual(self.commit_status(), self.YES)
+
+    def test_REQ_580_a_merge_is_compared_with_its_first_parent(self):
+        # A branch with one more file, merged while the first parent has no new commit. The merge's files are then
+        # the same as its second parent's. With the strategy "ours" they are the same as its first parent's.
+        for strategy, expected in ((), self.YES), (("-s", "ours"), self.NO):
+            with self.subTest(strategy=strategy):
+                self.tmp = Path(tempfile.mkdtemp())
+                self.make_repo("[]", "")
+                self.git("switch", "-q", "-c", "side")
+                write(self.tmp, "b.txt", "b")
+                self.git("add", "b.txt")
+                self.git("commit", "-q", "-m", "feat: b")
+                self.git("switch", "-q", "-")
+                self.git("merge", "-q", "--no-ff", *strategy, "-m", self.REFS, "side")
+                self.assertEqual(self.commit_status(), expected)
+
+    def test_REQ_580_a_first_commit_counts_only_with_a_file(self):
+        for object_format in ("sha1", "sha256"):
+            for file, expected in (True, self.YES), (False, self.NO):
+                with self.subTest(object_format=object_format, file=file):
+                    self.tmp = Path(tempfile.mkdtemp())
+                    self.git("init", "-q", f"--object-format={object_format}")
+                    if file:
+                        write(self.tmp, "b.txt", "b")
+                        self.git("add", "b.txt")
+                    self.git("commit", "-q", "--allow-empty", "-m", self.REFS)
+                    self.assertEqual(self.commit_status(), expected)
+
+    def test_REQ_580_a_commit_whose_parent_is_not_in_the_clone_counts(self):
+        self.make_repo("[]", "")
+        write(self.tmp, "b.txt", "b")
+        self.git("add", "b.txt")
+        self.git("commit", "-q", "-m", self.REFS)
+        clone = Path(tempfile.mkdtemp()) / "clone"
+        self.git("clone", "-q", "--depth", "1", self.tmp.as_uri(), str(clone))
+        self.assertEqual(self.git("rev-parse", "--is-shallow-repository", where=clone), "true")
+        self.assertEqual(self.commit_status(clone), self.YES)
+
+    def test_REQ_580_signatures_shown_in_the_log_change_nothing(self):
+        self.make_repo("[]", "")
+        header, body = self.git("cat-file", "commit", "HEAD").split("\n\n", 1)
+        signature = "gpgsig -----BEGIN SSH SIGNATURE-----\n x\n -----END SSH SIGNATURE-----"
+        signed = write(self.tmp, "signed", "")
+        signed.write_bytes(f"{header}\n{signature}\n\n{body}\n".encode())  # bytes: no CRLF on Windows
+        self.git("reset", "-q", "--soft", self.git("hash-object", "-t", "commit", "-w", "signed"))
+        self.git("commit", "-q", "--allow-empty", "-m", self.REFS)
+        self.git("config", "log.showSignature", "true")
+        self.assertIn("No signature", self.git("log", "--format=%H"))  # git adds a line to the log
+        self.assertEqual(self.commit_status(), self.NO)
+
+    def test_REQ_580_a_message_with_separator_characters_changes_nothing(self):
+        self.make_repo("[]", "")
+        self.git("commit", "-q", "--allow-empty", "-m", "chore: b\x1eb\x1fb\x1fb\x1fb\n\nRefs: REQ-002\x1e")
+        self.assertEqual(self.commit_status(), self.NO)
+
+    def test_REQ_526_a_message_can_hold_any_character(self):
+        self.make_repo("[]", "")
+        write(self.tmp, "b.txt", "b")
+        self.git("add", "b.txt")
+        self.git("commit", "-q", "-m", "chore: \u201cb\u201d\n\nRefs: REQ-002")  # no such byte in cp1252 on Windows
+        self.assertEqual(self.commit_status(), self.YES)
 
     def test_REQ_507_REQ_517_REQ_518_all_skips_cleanly_before_specs_are_switched_on(self):
         self.make_repo("[]", "")

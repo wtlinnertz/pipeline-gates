@@ -2,7 +2,8 @@
 
 Coverage comes from test RESULTS, not from text in test files: a requirement counts
 as covered only if a test case whose name or class name carries its ID ran and
-passed. A comment like "# REQ-001" does not satisfy the gate.
+passed. A comment like "# REQ-001" does not satisfy the gate, and neither does a
+pytest parameter.
 """
 
 from __future__ import annotations
@@ -18,6 +19,9 @@ from .reqs import ID_RE, Requirement, normalize_id
 from .results import is_regular, matching_files, read_cases, read_result
 
 _REC, _FLD = "\x1e", "\x1f"
+# The tree without files, in a SHA-1 and in a SHA-256 repository.
+_EMPTY_TREES = ("4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+                "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321")
 
 
 @dataclass
@@ -31,9 +35,17 @@ class Coverage:
 # boundary can't be used; instead: no letter/digit before, no digit after.
 _TEST_ID = re.compile(r"(?<![A-Za-z0-9])REQ[-_](?:SEC[-_])?\d{3}(?!\d)")
 
+_REFS_LIST = re.compile(rf"\s*{ID_RE.pattern}(?:(?:\s*,\s*|\s+){ID_RE.pattern})*\s*,?")
+
 
 def _ids_in(text: str) -> set[str]:
     return {normalize_id(t) for t in _TEST_ID.findall(text)}
+
+
+def _without_parameters(name: str) -> str:
+    """pytest names a test function[parameters], and the parameters are data that can hold any text."""
+    function, bracket, _ = name.partition("[")
+    return function if bracket and name.endswith("]") and function.isidentifier() else name
 
 
 def read_junit(patterns: list[str]) -> dict[str, Coverage]:
@@ -50,7 +62,7 @@ def read_junit(patterns: list[str]) -> dict[str, Coverage]:
             continue
         for classname, name, outcome in read_cases(root, f):
             label = f"{classname}::{name}".strip(":")
-            for rid in _ids_in(name) | _ids_in(classname):
+            for rid in _ids_in(_without_parameters(name)) | _ids_in(classname):
                 lst = getattr(cov[rid], outcome)
                 if label not in lst:
                     lst.append(label)
@@ -60,8 +72,8 @@ def read_junit(patterns: list[str]) -> dict[str, Coverage]:
 def parse_git_log(log: str) -> dict[str, list[str]]:
     """REQ ID -> short SHAs, from 'Refs:' lines in commit messages.
 
-    A Refs: line that ends with a comma continues on the next line, because squash
-    merges and editors wrap long lists.
+    A line counts only if it holds nothing but IDs. One that ends with a comma
+    continues on the next line, because squash merges and editors wrap long lists.
     """
     refs: dict[str, list[str]] = defaultdict(list)
     for record in filter(None, (r.strip() for r in log.split(_REC))):
@@ -69,9 +81,12 @@ def parse_git_log(log: str) -> dict[str, list[str]]:
         continuing = False
         for line in body.splitlines():
             text = line.strip()
-            if not (continuing or text.lower().startswith("refs:")):
+            starts = text.lower().startswith("refs:")
+            ids = text[len("refs:"):] if starts else text
+            if not ((starts or continuing) and _REFS_LIST.fullmatch(ids)):
+                continuing = False
                 continue
-            for rid in ID_RE.findall(text):
+            for rid in ID_RE.findall(ids):
                 if sha[:8] not in refs[rid]:
                     refs[rid].append(sha[:8])
             continuing = text.endswith(",")
@@ -102,13 +117,24 @@ def read_base_roots(base: str, config: str) -> list[str]:
 
 
 def read_git_log(repo: str = ".") -> str:
+    """The commits that change a file, compared with their first parent, as parse_git_log reads them."""
     git = _find_git()
+    # -z: a record ends in NUL, which a message can't hold. A shown signature would come before the hash.
     result = subprocess.run(
-        [git, "-C", repo, "log", f"--format=%H{_FLD}%B{_REC}"], capture_output=True, text=True
+        [git, "-C", repo, "log", "-z", "--no-show-signature", f"--format=%H{_FLD}%T{_FLD}%P{_FLD}%B"],
+        capture_output=True, encoding="utf-8", errors="replace"
     )
     if result.returncode != 0:
         raise RuntimeError(f"git log failed in '{repo}': {result.stderr.strip()}")
-    return result.stdout
+    commits = [record.split(_FLD, 3) for record in result.stdout.split("\0") if record]
+    trees = {sha: tree for sha, tree, _, _ in commits}
+    log = []
+    for sha, tree, parents, body in commits:
+        # A shallow clone shows its oldest commits without parents.
+        unchanged = tree == trees.get(parents.split()[0]) if parents else tree in _EMPTY_TREES
+        if not unchanged:
+            log.append(f"{sha}{_FLD}{body}{_REC}")
+    return "".join(log)
 
 
 def build(reqs: list[Requirement], cov: dict[str, Coverage], commits: dict[str, list[str]],
@@ -125,7 +151,8 @@ def build(reqs: list[Requirement], cov: dict[str, Coverage], commits: dict[str, 
             failures.append(f"{r.id} has no passing test ({r.path}:{r.line})")
         elif require_commits and not sha:
             status = "NO COMMIT"
-            failures.append(f"{r.id} has no commit with 'Refs: {r.id}'")
+            failures.append(f"{r.id} has no commit that changes a file and names it "
+                            "on a 'Refs:' line that holds only IDs")
         else:
             status = "OK"
         rows.append((r.id, r.text, c.passed, sha, status))

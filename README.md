@@ -43,7 +43,10 @@ Dependabot offers the new SHA to every project.
 
 Coverage is read from JUnit XML test results, not from text in test files. A requirement
 counts only if a test with its ID in the name or class name ran and passed. Any failing test
-with the ID fails it, and with `--require-commits` it also needs a commit with its ID on a
-`Refs:` line. A test marked as skipped, not run, disabled or (in Playwright) expected to fail doesn't count.
+with the ID fails it, and with `--require-commits` it also needs a commit that changes a file and has
+its ID on a `Refs:` line. That line holds only full IDs, separated by commas or spaces, and a comma at the end continues
+it on the next line. A merge commit is compared with its first parent. An ID in a pytest parameter, as in
+`test_REQ_001_x[REQ-002]`, doesn't count for REQ-002. A test marked as skipped, not run, disabled or (in Playwright)
+expected to fail doesn't count.
 Jest and Vitest leave no mark on a test that is expected to fail, so that one counts as passed. `rtm` counts only result files with the XML root `testsuite` or `testsuites`. On its own it
 reads whatever is there, so run `test` first, as `all` does.
