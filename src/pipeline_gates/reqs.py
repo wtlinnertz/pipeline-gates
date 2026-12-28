@@ -45,7 +45,7 @@ _LINE_REQ = re.compile(
     r"^\s*(?:[-*+]|\d+\.)?\s*\**(?P<id>REQ-(?:SEC-)?\d{3})\**\s*[:\-–—]\s*\**\s*(?P<text>.+?)\s*$"
 )
 _OPENSPEC_HEADING = re.compile(r"^#{2,6}\s*Requirement:\s*(?P<id>REQ-(?:SEC-)?\d{3})\b")
-_ANY_HEADING = re.compile(r"\s*#{1,6}[\s*_]*Requirement[\s*_]*:", re.IGNORECASE)
+_ANY_HEADING = re.compile(r"[\s>]*(?:(?:[-*+]|\d+[.)])\s+)*#{1,6}[\s*_]*Requirement[\s*_]*:", re.IGNORECASE)
 
 _SECTION = re.compile(r"^##+[ \t]+(.+)$", re.MULTILINE)
 
@@ -60,7 +60,8 @@ EARS = re.compile(
 
 _PLACEHOLDER = r"(?:<[^<>]*>|\[[^\[\]]*\](?!\())"  # [text](address) is a link
 _NOTHING_YET = re.compile(rf"{_PLACEHOLDER}|\b(?:TBD|TBC|TODO)\b", re.IGNORECASE)
-_EMPTY_CLAUSE = re.compile(rf"(?:^|,\s*)(?:WHILE|WHEN|WHERE|IF)\s+{_PLACEHOLDER}\s*,", re.IGNORECASE)
+_EMPTY_CLAUSE = re.compile(rf"(?:^|,\s*)(?:WHILE|WHEN|WHERE|IF)[\s*]+{_PLACEHOLDER}[\s*]*,\s*(?:WHILE|WHEN|WHERE|IF|THEN|THE)\b",
+                           re.IGNORECASE)
 _OPEN_POINT = re.compile(r"\b(?:TBD|TBC|NEEDS\s+CLARIFICATION)\b")
 _CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", re.DOTALL)
 
@@ -77,8 +78,10 @@ def token_is_valid(token: str) -> bool:
 def not_filled_in(ears: re.Match) -> bool:
     """Whether a match of EARS has a part that is still a placeholder, or an open point."""
     text = ears.string.replace("_", " ")  # Markdown's italics would hide a word's end
-    return (any(not re.search(r"\w", _NOTHING_YET.sub("", text[slice(*ears.span(part))])) for part in ("system", "response"))
-            or bool(_EMPTY_CLAUSE.search(text[:ears.start("system")]) or _OPEN_POINT.search(_CODE_SPAN.sub("", text))))
+    system, response = (text[slice(*ears.span(part))] for part in ("system", "response"))
+    system = re.split(r",\s*THE\s", system, flags=re.IGNORECASE)[-1]  # a clause may hold a comma and "the"
+    return (any(not re.search(r"\w", _NOTHING_YET.sub("", part)) for part in (system, response))
+            or bool(_EMPTY_CLAUSE.search(text[:ears.end("system")]) or _OPEN_POINT.search(_CODE_SPAN.sub("", text))))
 
 
 @dataclass(frozen=True)

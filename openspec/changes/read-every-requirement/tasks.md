@@ -26,8 +26,8 @@ broken on purpose.
 
 ## 4. All gates
 
-- [ ] 4.1 Run the whole suite on Windows. Verify nothing fails.
-- [ ] 4.2 With the work committed, run `all --require-commits` as `AGENTS.md` says with the pinned release, and with this branch's `src` on this change's specs (`--roots`). Verify both exit 0.
+- [x] 4.1 Run the whole suite on Windows. Verify nothing fails.
+- [x] 4.2 With the work committed, run `all --require-commits` as `AGENTS.md` says with the pinned release, and with this branch's `src` on this change's specs (`--roots`). Verify both exit 0.
 
 ## Workflow follow-up
 

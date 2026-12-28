@@ -53,7 +53,7 @@ Source: `src/pipeline_gates/lint.py` (`unread`); `src/pipeline_gates/reqs.py` (`
 - **THEN** the gate names its file and line and exits 1
 
 #### Scenario: Another letter case, level or indentation
-- **WHEN** such a heading is in lowercase, in bold, of level one or indented, with an ID or without one
+- **WHEN** such a heading is in lowercase, in bold, of level one, indented, in a quote or in a list item, with an ID or without one
 - **THEN** the gate names its file and line and exits 1
 
 #### Scenario: Example in a block
@@ -72,6 +72,10 @@ Source: `src/pipeline_gates/lint.py` (`lint`); `src/pipeline_gates/reqs.py` (`no
 #### Scenario: Clause that is a placeholder
 - **WHEN** a WHILE, WHEN, WHERE or IF clause holds only "`<trigger>`" or "`[trigger]`", not in a code span
 - **THEN** the gate reports the requirement
+
+#### Scenario: Clause that starts with a placeholder
+- **WHEN** a WHEN clause is "`<name>, <email> and <address> are given`"
+- **THEN** the gate accepts the statement
 
 #### Scenario: Open point in the text
 - **WHEN** a statement ends with "within `TBD` seconds" or with a "`NEEDS CLARIFICATION`" note, not in a code span

@@ -2053,7 +2053,8 @@ class ReadOrReported(Base):
                    "### Requirement: ", "### requirement: ", " ### Requirement: ", "Requirement: ")
         wrappers = (("", ""), ("**", "**"), ("__", "__"), ("*", "*"), ("_", "_"), ("`", "`"), ("[", "]"), ("(", ")"),
                     ("<", ">"), ('"', '"'), ("~~", "~~"), ("***", "***"))
-        joins = ("-", "_", " ", "", "\u2010", "\u2011", "\u2013", "\u2014", "\u2212", "\u00a0")
+        joins = ("-", "_", " ", "", "\u2010", "\u2011", "\u2013", "\u2014", "\u2212", "\u00a0", "\u00ad", "\ufe58",
+                 "\ufe63", "\uff0d")
         read = reported = 0
         for (left, right), end in itertools.product(wrappers, (": x", " - x", " x", ". x", ":", ":\n  x", " | x |")):
             lines = {}
@@ -2069,8 +2070,8 @@ class ReadOrReported(Base):
         self.assertTrue(read and reported)
 
     def test_REQ_590_what_is_not_an_unread_id(self):
-        for more in ("as `test_REQ_009_x` shows", "test_req_009", "REQ009x", "xREQ-009", "REQ0091", "a REQ",
-                     "see req 001, REQ_001, **REQ001**, [REQ-001](#req-001-a) and __REQ-001__"):
+        for more in ("as `test_REQ_009_x` shows", "test_req_009", "test__REQ_009", "REQ009x", "xREQ-009", "REQ0091", "a REQ",
+                     "see req 001, REQ_001, **REQ001**, [REQ-001](#req-001-a), __REQ-001__ and ___REQ-001___"):
             with self.subTest(more):
                 self.assertEqual(self.lint(f"{self.A}\n{more}\n"), self.CLEAN)
 
@@ -2097,6 +2098,7 @@ class ReadOrReported(Base):
     def test_REQ_591_a_requirement_heading_that_gave_nothing_is_reported(self):
         for heading in ("### Requirement: Order submission", "### requirement: B", "## REQUIREMENT : B", "# Requirement: B",
                         "  ### Requirement: B", "###Requirement: B", "### **Requirement:** B", "### __Requirement: B__",
+                        "> ### Requirement: B", "- ### Requirement: B", "1. ### Requirement: B",
                         "### Requirement:", "### requirement: REQ-001 A", "# Requirement: REQ-001 A"):
             for before in ("", "\n"):
                 with self.subTest(heading, before=before):
@@ -2124,7 +2126,9 @@ class ReadOrReported(Base):
             "WHEN x, IF [condition], THEN THE system SHALL do A.", "THE system SHALL answer within TBD seconds.",
             "WHEN a user waits TBC seconds, THE system SHALL do A.", "THE system SHALL do A (_TBD_).",
             "THE system SHALL do A. [NEEDS CLARIFICATION: how fast?]", "THE system SHALL do A. NEEDS\n  CLARIFICATION",
-            "THE system SHALL print `x` in TBD and `y`.",
+            "THE system SHALL print `x` in TBD and `y`.", "WHEN **<trigger>**, THE system SHALL do A.",
+            "WHEN an order comes in, the cart is full, THE <system> SHALL do A.",
+            "WHEN an order comes in, the cart is full, WHILE <state>, THE system SHALL do A.",
         ):
             with self.subTest(statement):
                 code, _, err = self.lint(f"- REQ-001: {statement}\n")
@@ -2138,7 +2142,9 @@ class ReadOrReported(Base):
             "THE system SHALL add it to the TODO list.", "THE system SHALL refuse `TBD`, `TBC` and ``NEEDS CLARIFICATION``.",
             "THE system SHALL show what is tbd or todo.", "WHEN <name> is given, THE system SHALL do A.",
             "WHEN [the order](a.md), THE system SHALL do A.", "WHEN a user asks if <x>, THE system SHALL do A.",
-            "THE system SHALL count to 3.", "THE syst\u00e8me SHALL \u00e9crire.",
+            "WHEN <name>, <email> and <address> are given, THE system SHALL store them.",
+            "WHEN [name], email or phone changes, THE system SHALL store it.",
+            "THE system SHALL refuse, if <x>, the order.", "THE part of the <name> SHALL do A.", "THE system SHALL count to 3.", "THE syst\u00e8me SHALL \u00e9crire.",
         ):
             with self.subTest(statement):
                 self.assertEqual(self.lint(f"- REQ-001: {statement}\n"), self.CLEAN)

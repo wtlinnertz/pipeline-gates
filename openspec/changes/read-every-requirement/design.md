@@ -38,7 +38,7 @@ stay as they are.
 - **With `--roots`, the configured roots only add known IDs.** Their files are not checked. A configured root that doesn't
   exist is passed over, as `rtm` does for the base's roots, because the option is there to replace the configured ones.
 - **`EARS` stays one pattern**, with names for the system and the response. A second pattern would drift from the first.
-  A clause that is only a placeholder is looked for in the text before the system.
+  A clause that is only a placeholder is looked for in the text before SHALL, and it ends where the next clause or the system begins, because a clause may hold commas.
 - **A placeholder with an address after it is a link.** `[text](address)` counts as text.
 
 ## Risks / Trade-offs
