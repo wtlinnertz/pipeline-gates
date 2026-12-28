@@ -66,6 +66,18 @@ def junit(cases: list[tuple[str, str]]) -> str:
     return f'<?xml version="1.0"?><testsuites><testsuite name="s">{"".join(body)}</testsuite></testsuites>'
 
 
+UNREADABLE = {
+    "empty": "",
+    "broken-off": "<testsuite><testcase",
+    "after-the-root": "<testsuite/>killed",
+    "not-xml": "1 passed",
+    "unknown-encoding": '<?xml version="1.0" encoding="nope"?><testsuite/>',
+    "multi-byte": '<?xml version="1.0" encoding="shift_jis"?><testsuite/>',
+}
+ADVICE = ("If it is an old result, delete it", "If the test command wrote it, look for a crash there",
+          "make [tests] junit match only result files")
+
+
 @contextmanager
 def cwd(path: Path):
     old = os.getcwd()
@@ -469,14 +481,15 @@ class CleanStart(Base):
         self.assertEqual({p: p.read_bytes() if p.exists() else None for p in self.made}, self.made)
 
     def run_test(self, *patterns: str, writes: str = "r/new.xml", text: str = RESULT, status: int = 0,
-                 where: Path | None = None) -> tuple[int, str, str]:
-        """The test gate. Its command records the XML it sees, then writes `writes`, then exits `status`."""
+                 where: Path | None = None, more: dict[str, str] | None = None) -> tuple[int, str, str]:
+        """The test gate. Its command records the XML it sees, writes `writes` and `more`, then exits `status`."""
+        files = {**({writes: text} if writes else {}), **(more or {})}
         script = write(self.base, "cmd.py",
                        "import glob, json, pathlib, sys\n"
                        "pathlib.Path('ran.txt').write_text(json.dumps(glob.glob('**/*.xml', recursive=True)))\n"
-                       f"if {writes!r}:\n"
-                       f"    new = pathlib.Path({writes!r}); new.parent.mkdir(parents=True, exist_ok=True)\n"
-                       f"    new.write_text({text!r})\n"
+                       f"for name, text in {files!r}.items():\n"
+                       "    new = pathlib.Path(name); new.parent.mkdir(parents=True, exist_ok=True)\n"
+                       "    new.write_text(text)\n"
                        f"sys.exit({status})\n")
         command = f'"{Path(sys.executable).as_posix()}" "{script.as_posix()}"'
         config = write(self.base, "gates.toml",
@@ -518,8 +531,8 @@ class CleanStart(Base):
 
     def test_REQ_556_a_file_matched_twice_is_counted_once(self):
         a = self.file(self.repo / "r/a.xml")
-        self.removed(1, self.run_test("r/*.xml", "r/a.*"))
-        self.assertFalse(a.exists())
+        self.removed(1, self.run_test("r/*.xml", "r/a.*", writes="r/a.xml", text="<testsuite><testcase name='new'/></testsuite>"))
+        self.assertIn("new", a.read_text())
 
     def test_REQ_556_both_names_of_a_hard_link_are_deleted(self):
         a = self.file(self.repo / "r/a.xml")
@@ -546,11 +559,17 @@ class CleanStart(Base):
 
     # what is left alone
 
-    def left_alone(self, kept: Path) -> None:
+    def left_alone(self, kept: Path, readable: bool = True) -> None:
         """With `**/*.xml`: the real result file next to `kept` is deleted, the command runs, `kept` stays."""
         real = self.file(self.repo / "r/real.xml")
         del self.made[real]
-        self.removed(1, self.run_test("**/*.xml"))
+        done = self.run_test("**/*.xml")
+        if readable:
+            self.removed(1, done)
+        else:  # REQ-570 stops the gate after the command
+            self.assertEqual(done[0], 1)
+            self.assertIn("test: removed 1 old result file(s)\n", done[1])
+            self.assertIn(f"{kept.name} can't be read as XML", done[2])
         self.assertTrue(self.ran())
         self.assertFalse(real.exists())
         self.untouched()
@@ -558,14 +577,14 @@ class CleanStart(Base):
     def test_REQ_556_other_matching_files_are_left_alone(self):
         for name, text in (("another-root", "<project/>"),
                            ("namespace", '<testsuite xmlns="urn:x"/>'),
-                           ("inside-another", "<report><testsuite/></report>"),
-                           ("empty", ""),
-                           ("broken-off", "<testsuite><testcase"),
-                           ("unknown-encoding", '<?xml version="1.0" encoding="nope"?><testsuite/>'),
-                           ("multi-byte", '<?xml version="1.0" encoding="shift_jis"?><testsuite/>')):
+                           ("inside-another", "<report><testsuite/></report>")):
             with self.subTest(name):
                 self.fresh(name)
                 self.left_alone(self.file(self.repo / "r/odd.xml", text))
+        for name in ("empty", "broken-off", "unknown-encoding", "multi-byte"):
+            with self.subTest(name):
+                self.fresh(name)
+                self.left_alone(self.file(self.repo / "r/odd.xml", UNREADABLE[name]), readable=False)
 
     def test_REQ_556_a_folder_that_matches_is_left_alone(self):
         (self.repo / "r/a.xml").mkdir(parents=True)
@@ -792,14 +811,14 @@ class CleanStart(Base):
 
     def test_REQ_557_a_command_that_writes_no_result_fails(self):
         for name, writes, text in (("nothing", "", ""),
-                                   ("another-root", "r/new.xml", "<project/>"),
-                                   ("broken-off", "r/new.xml", "<testsuite><testcase")):
+                                   ("another-root", "r/new.xml", "<project/>")):
             with self.subTest(name):
                 self.fresh(name)
                 code, _, err = self.run_test("r/*.xml", "other/*.xml", writes=writes, text=text)
                 self.assertEqual(code, 1, err)
                 for words in ("no JUnit result file matches", "r/*.xml", "other/*.xml", "[tests] junit"):
                     self.assertIn(words, err)
+                self.assertNotIn("no test passed", err)
                 self.assertTrue(self.ran())
 
     def test_REQ_557_a_command_that_writes_a_result_passes(self):
@@ -817,6 +836,110 @@ class CleanStart(Base):
                 code, _, err = self.run_test(writes=writes, status=3)
                 self.assertEqual(code, 3, err)
                 self.assertNotIn("JUnit", err)
+
+    # every pattern must find a result
+
+    FAILED = junit([("test_REQ_002_b", "fail")])
+
+    def refused(self, done: tuple[int, str, str], says: tuple[str, ...], not_says: tuple[str, ...] = ()) -> None:
+        code, _, err = done
+        self.assertEqual(code, 1, err)
+        self.assertTrue(self.ran())
+        for words in says:
+            self.assertIn(words, err)
+        for words in not_says:
+            self.assertNotIn(words, err)
+
+    def test_REQ_557_only_a_pattern_without_a_result_is_named(self):
+        for name, more in (("nothing", {}), ("another-root", {"other/x.xml": "<project/>"}),
+                           ("folder", {"other/x.xml/notes.txt": "x"})):
+            with self.subTest(name):
+                self.fresh(name)
+                self.refused(self.run_test("r/*.xml", "other/*.xml", more=more),
+                             ("no JUnit result file matches other/*.xml.",), ("r/*.xml, ", "no test passed"))
+
+    def test_REQ_557_REQ_560_a_failed_test_is_named_beside_a_pattern_without_a_result(self):
+        self.refused(self.run_test("r/*.xml", "other/*.xml", text=self.FAILED),
+                     ("no JUnit result file matches other/*.xml.", "test_REQ_002_b"))
+
+    def test_REQ_557_two_patterns_can_share_a_result(self):
+        code, _, err = self.run_test("r/*.xml", "**/new.xml")
+        self.assertEqual((code, err), (0, ""))
+
+    def test_REQ_557_an_empty_list_of_patterns_fails(self):
+        command = f'"{Path(sys.executable).as_posix()}" --version'
+        config = write(self.base, "gates.toml", f"[tests]\ncommand = {json.dumps(command)}\njunit = []\n")
+        code, _, err = self.gates("test", "--config", str(config), where=self.repo)
+        self.assertEqual(code, 1, err)
+        self.assertIn("[tests] junit has no pattern", err)
+        self.assertNotIn("no test passed", err)
+
+    # every match must be readable
+
+    def test_REQ_570_an_unreadable_file_beside_a_good_one_is_named(self):
+        for name, text in UNREADABLE.items():
+            with self.subTest(name):
+                self.fresh(name)
+                self.refused(self.run_test(more={"r/odd.xml": text}),
+                             ("odd.xml can't be read as XML", *ADVICE), ("new.xml", "Traceback"))
+
+    def test_REQ_570_an_unreadable_file_of_an_earlier_run_is_named(self):
+        self.file(self.repo / "r/old.xml", "<testsuite><testcase")
+        self.refused(self.run_test(), ("old.xml can't be read as XML",))
+        self.untouched()
+
+    def test_REQ_570_an_unreadable_file_that_is_written_again_passes(self):
+        self.file(self.repo / "r/new.xml", "<testsuite><testcase")
+        code, _, err = self.run_test()
+        self.assertEqual((code, err), (0, ""))
+
+    def test_REQ_570_a_pattern_without_a_result_is_not_reported_beside_an_unreadable_file(self):
+        self.refused(self.run_test("r/*.xml", "other/*.xml", more={"other/odd.xml": ""}),
+                     ("odd.xml can't be read as XML",), ("no JUnit result file matches",))
+
+    def test_REQ_560_REQ_570_a_failed_test_is_named_beside_an_unreadable_file(self):
+        self.refused(self.run_test(text=self.FAILED, more={"r/odd.xml": ""}),
+                     ("odd.xml can't be read as XML", "test_REQ_002_b"))
+
+    def test_REQ_561_REQ_570_no_passed_test_is_said_beside_an_unreadable_file(self):
+        self.refused(self.run_test(text=junit([("a", "skip")]), more={"r/odd.xml": ""}),
+                     ("odd.xml can't be read as XML", "no test passed in"))
+
+    def test_REQ_570_every_unreadable_file_is_named(self):
+        self.refused(self.run_test(more={"r/a.xml": "", "r/z.xml": "x"}),
+                     ("a.xml can't be read as XML", "z.xml can't be read as XML"))
+
+    def test_REQ_570_xml_with_another_root_and_a_folder_are_left_out(self):
+        code, _, err = self.run_test(more={"r/plain.xml": "<project/>", "r/folder.xml/notes.txt": "x"})
+        self.assertEqual((code, err), (0, ""))
+
+    def test_REQ_515_REQ_570_a_failing_command_keeps_its_status_beside_an_unreadable_file(self):
+        code, _, err = self.run_test(more={"r/odd.xml": ""}, status=3)
+        self.assertEqual(code, 3, err)
+        self.assertNotIn("odd.xml", err)
+
+    def test_REQ_560_REQ_563_a_result_that_cannot_be_counted_is_named_beside_every_other_problem(self):
+        suite = "<testsuite><error message='x'/><testcase name='a'/></testsuite>"
+        for kind, text, says in (("suite", suite, "new.xml shows a failure outside any test case"),
+                                 ("todo", NothingChecked.JEST_TODO, "test.skip")):
+            for name, patterns, more, also in (
+                    ("unreadable", ("r/*.xml",), {"r/odd.xml": ""}, "odd.xml can't be read as XML"),
+                    ("no-result", ("r/*.xml", "other/*.xml"), {}, "no JUnit result file matches other/*.xml."),
+                    ("failed", ("r/*.xml",), {"r/z.xml": self.FAILED}, "test_REQ_002_b"),
+                    ("skipped", ("r/*.xml",), {"r/z.xml": junit([("a", "skip")])}, "")):
+                with self.subTest(kind=kind, name=name):
+                    self.fresh(f"{kind}-{name}")
+                    self.refused(self.run_test(*patterns, text=text, more=more), (says, also),
+                                 ("no test passed", "Traceback"))
+
+    def test_REQ_560_REQ_563_a_failed_test_is_named_in_a_result_that_cannot_be_counted(self):
+        bad = "<testcase name='bad'><failure/></testcase>"
+        for kind, text, says in (
+                ("suite", f"<testsuite><error message='x'/>{bad}</testsuite>", "shows a failure outside any test case"),
+                ("todo", NothingChecked.JEST_TODO.replace("</testsuite>", bad + "</testsuite>"), "test.skip")):
+            with self.subTest(kind):
+                self.fresh(kind)
+                self.refused(self.run_test(text=text), (says, "failed test(s): bad."))
 
 
 class Mermaid(Base):
@@ -1209,7 +1332,44 @@ class Cli(Base):
         write(self.tmp, "test-results/cut.xml", '<testsuite><testcase name="test_REQ')
         code, _, err = self.gates("rtm")
         self.assertEqual(code, 1)
-        self.assertIn("cut.xml is not valid JUnit XML", err)
+        for words in ("cut.xml can't be read as XML", *ADVICE):
+            self.assertIn(words, err)
+
+    def test_REQ_522_a_file_in_an_encoding_that_cannot_be_read_is_named(self):
+        self.spec("- REQ-001: THE system SHALL do A.\n")
+        self.results(("test_REQ_001_a", "pass"))
+        for name in ("unknown-encoding", "multi-byte"):
+            with self.subTest(name):
+                write(self.tmp, "test-results/odd.xml", UNREADABLE[name])
+                code, _, err = self.gates("rtm")
+                self.assertEqual(code, 1)
+                for words in ("odd.xml can't be read as XML", *ADVICE):
+                    self.assertIn(words, err)
+
+    def test_REQ_522_a_folder_beside_a_result_file_is_left_out(self):
+        self.spec("- REQ-001: THE system SHALL do A.\n")
+        self.results(("test_REQ_001_a", "pass"))
+        (self.tmp / "test-results/a.xml").mkdir()
+        code, _, err = self.gates("rtm")
+        self.assertEqual((code, err), (0, ""))
+
+    def test_REQ_521_REQ_522_only_a_folder_matches(self):
+        self.spec("- REQ-001: THE system SHALL do A.\n")
+        (self.tmp / "test-results/a.xml").mkdir(parents=True)
+        code, _, err = self.gates("rtm")
+        self.assertEqual(code, 1)
+        self.assertIn("Run the tests first", err)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "no named pipes here")
+    def test_REQ_522_a_named_pipe_is_not_opened(self):
+        self.spec("- REQ-001: THE system SHALL do A.\n")
+        self.results(("test_REQ_001_a", "pass"))
+        os.mkfifo(self.tmp / "test-results/p.xml")
+        env = {**os.environ, "PYTHONPATH": str(Path(cli.__file__).parents[1])}
+        # A child process, because opening the pipe would wait for a writer without end.
+        done = subprocess.run([sys.executable, "-P", "-m", "pipeline_gates", "rtm"], cwd=self.tmp, env=env,
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
 
     def test_REQ_525_skipped_only_and_no_test_fail_the_gate(self):
         self.spec("- REQ-001: THE system SHALL do A.\n")

@@ -15,7 +15,6 @@ import argparse
 from dataclasses import replace
 import subprocess
 import sys
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from . import __version__
@@ -23,7 +22,7 @@ from . import mermaid as mermaid_gate
 from .config import DEFAULT_PATH, load_config
 from .lint import lint
 from .reqs import load, parse_file, spec_files
-from .results import clear_results, read_cases, result_files
+from .results import clear_results, matching_files, read_cases, read_result
 from .rtm import build, parse_git_log, read_base_roots, read_git_log, read_junit, render
 
 
@@ -60,22 +59,46 @@ def run_test(cfg) -> int:
     code = subprocess.run(cfg.test_command, shell=True).returncode
     if code != 0:
         return code
-    files = result_files(cfg.junit)
-    if not files:
-        _say("test", f"The test command passed, but no JUnit result file matches {', '.join(cfg.junit)}. "
-             "Make [tests] command write JUnit XML there, or correct [tests] junit.", True)
-        return 1
-    cases = [case for f in files for case in read_cases(ET.parse(f).getroot(), f)]
+
+    problems = 0  # the command passed: name every problem in its results
+
+    def report(msg: str) -> None:
+        nonlocal problems
+        problems += 1
+        _say("test", msg, True)
+
+    results = {}
+    for f in matching_files(cfg.junit):
+        try:
+            root = read_result(f)
+        except ValueError as e:
+            report(str(e))
+            continue
+        if root is not None:
+            results[f] = root
+    if not cfg.junit:
+        report("The test command passed, but [tests] junit has no pattern. Add one that matches the JUnit XML it writes.")
+    elif not problems:  # an unreadable file may be the missing result
+        missing = [p for p in cfg.junit if results.keys().isdisjoint(matching_files([p]))]
+        if missing:
+            report(f"The test command passed, but no JUnit result file matches {', '.join(missing)}. "
+                   "Make [tests] command write JUnit XML there, or correct [tests] junit.")
+    cases, all_counted = [], True
+    for f, root in results.items():
+        try:
+            for case in read_cases(root, f):
+                cases.append(case)
+        except ValueError as e:
+            report(str(e))
+            all_counted = False
     failed = [f"{classname}::{name}".strip(":") for classname, name, outcome in cases if outcome == "failed"]
     if failed:
-        _say("test", f"The test command passed, but its results show failed test(s): {', '.join(failed)}. "
-             "Make [tests] command exit with an error when a test fails. If it reruns failed tests, "
-             "have it write only the last try.", True)
-        return 1
-    if not any(outcome == "passed" for _, _, outcome in cases):
-        _say("test", f"The test command passed, but no test passed in {', '.join(files)}.", True)
-        return 1
-    return 0
+        report(f"The test command passed, but its results show failed test(s): {', '.join(failed)}. "
+               "Make [tests] command exit with an error when a test fails. If it reruns failed tests, "
+               "have it write only the last try.")
+    elif results and all_counted and not any(outcome == "passed" for _, _, outcome in cases):
+        report(f"The test command passed, but no test passed in {', '.join(results)}.")
+    return 1 if problems else 0
 
 
 def run_rtm(cfg, out: str, require_commits: bool, base: list[str]) -> int:

@@ -20,13 +20,30 @@ def matching_files(patterns: list[str]) -> list[str]:
     return sorted({f for p in patterns for f in glob.glob(p, recursive=True)})
 
 
-def _is_result(path: str) -> bool:
-    """A regular file that is XML with a JUnit root. OSError when that cannot be checked."""
-    if not stat.S_ISREG(os.stat(path).st_mode):  # never open a folder, pipe or device
-        return False
+def is_regular(path: str) -> bool:
+    return stat.S_ISREG(os.stat(path).st_mode)
+
+
+def read_result(path: str) -> ET.Element | None:
+    """The root of a JUnit result file, or None for any other match.
+
+    ValueError if a regular file cannot be read as XML, OSError if it cannot be opened.
+    """
+    if not is_regular(path):  # never open a folder, pipe or device
+        return None
     try:
-        return ET.parse(path).getroot().tag in JUNIT_ROOTS
-    except (ET.ParseError, ValueError, LookupError):  # the last two: an encoding Python does not support
+        root = ET.parse(path).getroot()
+    except (ET.ParseError, ValueError, LookupError) as e:  # the last two: an encoding Python does not support
+        raise ValueError(f"{path} can't be read as XML: {e}. If it is an old result, delete it. "
+                         "If the test command wrote it, look for a crash there. "
+                         "If it is something else, make [tests] junit match only result files.") from e
+    return root if root.tag in JUNIT_ROOTS else None
+
+
+def _is_result(path: str) -> bool:
+    try:
+        return read_result(path) is not None
+    except ValueError:
         return False
 
 
@@ -54,8 +71,11 @@ def _has_jest_todo(suite: ET.Element) -> bool:
 def read_cases(root: ET.Element, path: str) -> Iterator[tuple[str, str, str]]:
     """(class name, name, outcome) of each test case; the outcome is passed, failed or skipped.
 
-    ValueError if the file shows a failure outside any test case, or a test that did not run and has no mark.
+    After the last one, ValueError if the file shows a failure outside any test case, or a test that did not run
+    and has no mark.
     """
+    for case in root.iter("testcase"):
+        yield case.get("classname", ""), case.get("name", ""), _outcome(case)
     for suite in (e for e in root.iter() if e.tag in JUNIT_ROOTS):
         if suite.find("failure") is not None or suite.find("error") is not None:
             raise ValueError(f"{path} shows a failure outside any test case. Look for a test suite that crashed.")
@@ -64,8 +84,6 @@ def read_cases(root: ET.Element, path: str) -> Iterator[tuple[str, str, str]]:
             raise ValueError(f"{path} lists more tests than it says were run, as jest-junit does for test.todo. "
                              "The gates can't tell which one did not run. "
                              "Use test.skip in place of test.todo: it is marked in the file.")
-    for case in root.iter("testcase"):
-        yield case.get("classname", ""), case.get("name", ""), _outcome(case)
 
 
 def _link_before_dot_dot(here: str, match: str) -> bool:
@@ -111,7 +129,3 @@ def clear_results(patterns: list[str]) -> int:
                 "then run the gate again.") from e
         removed += 1
     return removed
-
-
-def result_files(patterns: list[str]) -> list[str]:
-    return [match for match in matching_files(patterns) if _is_result(match)]
