@@ -97,16 +97,16 @@ Source: `src/pipeline_gates/rtm.py` (`_ids_in`, `read_junit`)
 - **THEN** it does not count for the three-digit ID
 
 #### Scenario: Parameters
-- **WHEN** a test case is named `test_REQ_001_x[REQ-002]`, as pytest names a test with parameters
-- **THEN** it counts for REQ-001 and not for REQ-002
+- **WHEN** a test case is named `test_REQ_523_x[REQ-530]`, as pytest names a test with parameters
+- **THEN** it counts for REQ-523 and not for REQ-530
 
 #### Scenario: Any text as a parameter
 - **WHEN** the parameters hold a bracket, a space or a line break before an ID
 - **THEN** the test case does not count for that ID
 
 #### Scenario: Brackets that are not parameters
-- **WHEN** a test case is named `[REQ-001] greets`, `greets [REQ-001]` or `REQ-001[windows]`
-- **THEN** it counts for REQ-001
+- **WHEN** a test case is named `[REQ-523] greets`, `greets [REQ-523]` or `REQ-523[windows]`
+- **THEN** it counts for REQ-523
 
 ### Requirement: REQ-524 A failing test fails the requirement
 IF any test case for a requirement that is not marked skipped failed or errored, THEN THE rtm gate SHALL mark the requirement FAILING TEST and fail.
