@@ -4,6 +4,10 @@ The gate logic for every project built with the AI dev pipeline. Projects call i
 their thin `pipeline-gates.yml` workflow, pinned to a commit SHA. Fix a gate here once;
 Dependabot offers the new SHA to every project.
 
+Only run the gates on a repo you trust. `test` runs the project's own test command and `mermaid`
+runs the project's own mermaid-cli, so code from the repo runs with your permissions. A green
+result doesn't mean the repo is safe.
+
 - **CI:** `uses: wtlinnertz/pipeline-gates@<sha>` with `gate: lint | test | rtm | mermaid | all`.
   Two optional inputs, both for `rtm`: `require-commits: "true"` makes every requirement need a
   commit, and `out` sets where the matrix is written (default `rtm.md`).
